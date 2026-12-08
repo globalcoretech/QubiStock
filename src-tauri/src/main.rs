@@ -220,7 +220,8 @@ fn main() {
             commands::export_invoice_pdf_cmd,
             commands::open_file_in_explorer_cmd,
             commands::open_external_url_cmd,
-            commands::copy_file_to_clipboard_cmd
+            commands::copy_file_to_clipboard_cmd,
+            commands::get_daybook_payments_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

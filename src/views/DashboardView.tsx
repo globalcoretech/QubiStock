@@ -79,6 +79,10 @@ export function DashboardView({
   const todayIso = localTodayIso();
 
   const loadAllData = async () => {
+    if (!currentUser) {
+      setLoadError(null);
+      return;
+    }
     const errors: string[] = [];
 
     try {
@@ -138,7 +142,7 @@ export function DashboardView({
     };
     window.addEventListener("focus", handleFocus);
     return () => window.removeEventListener("focus", handleFocus);
-  }, [refreshTrigger]);
+  }, [refreshTrigger, currentUser]);
 
   // Keyboard shortcut F1 (Sale), F2 (Purchase)
   useEffect(() => {

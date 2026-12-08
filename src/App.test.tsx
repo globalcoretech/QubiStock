@@ -451,7 +451,7 @@ describe("Home Redesign & Sidebar Verification (सरल व सीधा ह�
       />
     );
     expect(receiptHtml).toContain('data-testid="payment-tab-receipt"');
-    expect(receiptHtml).toContain("bg-white text-emerald-700"); // receipt active styling
+    expect(receiptHtml).toContain("bg-emerald-600 border-emerald-700 text-white"); // receipt active styling
 
     // Simulate clicking 'पैसा दिया' (Payment)
     mockOpenPayment(null, "payment");
@@ -469,7 +469,7 @@ describe("Home Redesign & Sidebar Verification (सरल व सीधा ह�
       />
     );
     expect(paymentHtml).toContain('data-testid="payment-tab-payment"');
-    expect(paymentHtml).toContain("bg-white text-rose-700"); // payment active styling
+    expect(paymentHtml).toContain("bg-rose-600 border-rose-700 text-white"); // payment active styling
   });
 
   it("3. Sidebar is collapsible and expands cleanly without overlapping content", () => {
@@ -498,8 +498,9 @@ describe("Home Redesign & Sidebar Verification (सरल व सीधा ह�
     expect(expandedHtml).toContain("पैसा मिला / दिया");
     expect(expandedHtml).toContain("स्टॉक");
     expect(expandedHtml).toContain("लेना-देना");
+    expect(expandedHtml).toContain("दैनिक बही");
     expect(expandedHtml).toContain("रिपोर्ट");
-    expect(expandedHtml).toContain("और");
+    expect(expandedHtml).toContain("मास्टर्स व सेटिंग्स");
 
     // B. Collapsed state
     const collapsedHtml = renderToString(
@@ -752,7 +753,7 @@ describe("PaymentView (पैसा मिला / दिया) UX & Validation
       />
     );
 
-    expect(receiptHtml).toContain("पैसा मिला (ग्राहक से)");
+    expect(receiptHtml).toContain("पैसा मिला — ग्राहक से (RECEIPT)");
     expect(receiptHtml).toContain("INV-SALE-101");
     expect(receiptHtml).not.toContain("PUR-BUY-202");
 
@@ -779,7 +780,7 @@ describe("PaymentView (पैसा मिला / दिया) UX & Validation
       />
     );
 
-    expect(paymentHtml).toContain("पैसा दिया (सप्लायर को)");
+    expect(paymentHtml).toContain("पैसा दिया — सप्लायर को (PAYMENT)");
     expect(paymentHtml).toContain("PUR-BUY-202");
     expect(paymentHtml).not.toContain("INV-SALE-101");
   });

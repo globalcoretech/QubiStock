@@ -11,6 +11,7 @@ import { FeedbackBanner } from "../components/FeedbackBanner";
 import { AddPartyModal } from "../components/AddPartyModal";
 import { AddItemModal } from "../components/AddItemModal";
 import { Pagination } from "../components/Pagination";
+import { IndianDateInput } from "../components/IndianDateInput";
 import { PurchasePdfImportModal, ExtractedPurchaseData } from "../components/PurchasePdfImportModal";
 import {
   DuotoneReceipt,
@@ -20,11 +21,11 @@ import {
   Printer,
   X,
   AlertCircle,
-  Search,
 } from "../components/icons";
 
 interface TransactionViewProps {
   type: "purchase" | "sale";
+  isActive?: boolean;
   settings?: AppSettings;
   refreshTrigger: number;
   onRefresh?: () => void;
@@ -39,6 +40,7 @@ interface TransactionViewProps {
 
 export function TransactionView({
   type,
+  isActive = true,
   settings,
   refreshTrigger,
   onRefresh,
@@ -99,6 +101,42 @@ export function TransactionView({
     (!settings?.shopName?.trim() || (settings?.isGstRegistered && !settings?.gstin?.trim()));
 
   const [showPurchaseImport, setShowPurchaseImport] = useState(false);
+  const [importedMissingParty, setImportedMissingParty] = useState<{ name: string; gstin?: string } | null>(null);
+  const [showScreenConfig, setShowScreenConfig] = useState(false);
+
+  const screenConfigKey = `qubistock_bill_screen_config_${type}`;
+  const [discountConfig, setDiscountConfig] = useState<{
+    enableNormalDiscount: boolean;
+    enableSchemeDiscount: boolean;
+    enableTradeOfferDiscount: boolean;
+  }>(() => {
+    try {
+      const saved = localStorage.getItem(`qubistock_bill_screen_config_${type}`);
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      enableNormalDiscount: false,
+      enableSchemeDiscount: false,
+      enableTradeOfferDiscount: false,
+    };
+  });
+
+  const updateDiscountConfig = (patch: Partial<typeof discountConfig>) => {
+    setDiscountConfig((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(screenConfigKey, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const [schemeDiscountRupees, setSchemeDiscountRupees] = useState("");
+  const [tradeDiscountRupees, setTradeDiscountRupees] = useState("");
 
   const handleApplyExtractedData = (data: ExtractedPurchaseData) => {
     if (data.invoiceNo && type === "purchase") {
@@ -112,6 +150,10 @@ export function TransactionView({
       );
       if (foundParty) {
         setPartyId(foundParty.id.toString());
+        setImportedMissingParty(null);
+      } else {
+        setPartyId("");
+        setImportedMissingParty({ name: data.supplierName, gstin: data.supplierGstin });
       }
     }
     if (data.invoiceDate) {
@@ -127,10 +169,12 @@ export function TransactionView({
         );
         return {
           itemId: matchedItem ? matchedItem.id.toString() : "",
+          importedLabel: matchedItem ? undefined : it.name,
           qty: it.qty.toString(),
           unit: matchedItem?.base_unit || it.unit || "BAG",
           rate: it.rate.toString(),
-          gst: it.gstPercent !== undefined ? it.gstPercent : (matchedItem?.gst_rate || 5),
+          discPct: "",
+          gst: it.gstPercent !== undefined ? it.gstPercent : (matchedItem?.gst_rate ? matchedItem.gst_rate / 1000 : 5),
           availableStock: 0,
           lastRates: null,
         };
@@ -139,8 +183,8 @@ export function TransactionView({
       setFeedback({
         message:
           lang === "hi"
-            ? `WhatsApp बिल से ${data.items.length} आइटम लोड किए गए!`
-            : `${data.items.length} items loaded from WhatsApp bill!`,
+            ? `PDF बिल से ${data.items.length} आइटम लोड किए गए!`
+            : `${data.items.length} items loaded from PDF bill!`,
         isError: false,
       });
     }
@@ -186,46 +230,24 @@ export function TransactionView({
     onSavingChange?.(isSaving);
   }, [isSaving, onSavingChange]);
 
-  // Quick item search filter state
-  const [quickItemSearch, setQuickItemSearch] = useState("");
-  const [isQuickItemDropdownOpen, setIsQuickItemDropdownOpen] = useState(false);
-  const [quickSearchPos, setQuickSearchPos] = useState({ top: 0, left: 0, width: 0 });
-  const quickSearchInputRef = useRef<HTMLInputElement>(null);
-  const quickSearchDropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (isQuickItemDropdownOpen && quickSearchInputRef.current) {
-      const rect = quickSearchInputRef.current.getBoundingClientRect();
-      setQuickSearchPos({
-        top: rect.bottom + 4,
-        left: rect.left,
-        width: Math.max(rect.width, 240),
-      });
-    }
-  }, [isQuickItemDropdownOpen, quickItemSearch]);
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        quickSearchDropdownRef.current &&
-        !quickSearchDropdownRef.current.contains(target) &&
-        quickSearchInputRef.current &&
-        !quickSearchInputRef.current.contains(target)
-      ) {
-        setIsQuickItemDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
   // Pagination for lines if lines > 5
   const [linesPage, setLinesPage] = useState(1);
   const LINES_PER_PAGE = 5;
 
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [itemModalInitialName, setItemModalInitialName] = useState("");
+  const [itemModalTargetRow, setItemModalTargetRow] = useState<number | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const pendingFocusRowRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (pendingFocusRowRef.current !== null) {
+      const targetRow = pendingFocusRowRef.current;
+      pendingFocusRowRef.current = null;
+      document.getElementById(`${type}-row-item-${targetRow}`)?.focus();
+    }
+  }, [lines.length, type]);
 
   const pType = type === "purchase" ? "supplier" : "customer";
   const selectedParty = parties.find((p) => p.id.toString() === partyId);
@@ -486,11 +508,12 @@ export function TransactionView({
     }
   };
 
-  const updateLine = (idx: number, field: string, val: any) => {
+  const updateLine = (idx: number, field: string, val: any, itemsOverride?: Item[]) => {
     const newL = [...lines];
     newL[idx][field] = val;
     if (field === "itemId") {
-      const it = items.find((x) => x.id.toString() === val);
+      const sourceItems = itemsOverride || items;
+      const it = sourceItems.find((x) => x.id.toString() === val);
       if (it) {
         newL[idx].unit = it.base_unit;
         newL[idx].gst = isCompositionSupplier ? 0 : it.gst_rate ? it.gst_rate / 1000 : 0;
@@ -511,15 +534,22 @@ export function TransactionView({
 
   let totalTaxable = 0;
   let totalGst = 0;
+  let totalItemDiscount = 0;
   let hasOversell = false;
   let oversoldItemName = "";
 
   lines.forEach((l) => {
     const q = parseFloat(l.qty || "0");
     const r = parseFloat(l.rate || "0");
-    const taxb = q * r;
+    const discPct = discountConfig.enableNormalDiscount
+      ? Math.min(100, Math.max(0, parseFloat(l.discPct || "0")))
+      : 0;
+    const gross = q * r;
+    const itemDisc = gross * (discPct / 100);
+    const taxb = gross - itemDisc;
     const gstPct = isCompositionSupplier ? 0 : l.gst || 0;
     const taxAmt = taxb * (gstPct / 100);
+    totalItemDiscount += itemDisc;
     totalTaxable += taxb;
     totalGst += taxAmt;
 
@@ -533,7 +563,13 @@ export function TransactionView({
     }
   });
 
-  const grandTotalRupees = totalTaxable + totalGst;
+  const schemeDiscVal = discountConfig.enableSchemeDiscount
+    ? Math.max(0, parseFloat(schemeDiscountRupees || "0"))
+    : 0;
+  const tradeDiscVal = discountConfig.enableTradeOfferDiscount
+    ? Math.max(0, parseFloat(tradeDiscountRupees || "0"))
+    : 0;
+  const grandTotalRupees = Math.max(0, totalTaxable + totalGst - schemeDiscVal - tradeDiscVal);
 
   const handleInitiateSaveWithMode = (mode: "with_tax" | "without_tax" | "none" | "whatsapp" = "with_tax") => {
     setPendingTaxMode(mode);
@@ -593,13 +629,19 @@ export function TransactionView({
       return;
     }
 
-    if (!invoiceNo.trim() || !partyId || !godownId || lines.length === 0) {
+    const nonEmptyLines = lines.filter((l) => l.itemId || l.qty || l.rate);
+    const activeLines = nonEmptyLines.length > 0 ? nonEmptyLines : lines;
+    if (nonEmptyLines.length > 0 && nonEmptyLines.length !== lines.length) {
+      setLines(nonEmptyLines);
+    }
+
+    if (!invoiceNo.trim() || !partyId || !godownId || activeLines.length === 0) {
       setFeedback({ message: t.salePurchase.validationError, isError: true });
       return;
     }
 
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
+    for (let i = 0; i < activeLines.length; i++) {
+      const l = activeLines[i];
       if (!l.itemId || !l.qty || parseFloat(l.qty) <= 0 || l.rate === "" || parseFloat(l.rate) < 0) {
         setFeedback({ message: t.salePurchase.validationError, isError: true });
         return;
@@ -626,9 +668,15 @@ export function TransactionView({
     const isInterstate = partyState !== shopState;
 
     const formattedLines = lines.map((l) => {
-      const q = parseFloat(l.qty) * 1000;
-      const r = parseFloat(l.rate) * 100;
-      const taxb = Math.round(parseFloat(l.qty) * parseFloat(l.rate) * 100);
+      const qNum = parseFloat(l.qty);
+      const rNum = parseFloat(l.rate);
+      const discPct = discountConfig.enableNormalDiscount
+        ? Math.min(100, Math.max(0, parseFloat(l.discPct || "0")))
+        : 0;
+      const q = qNum * 1000;
+      const effectiveRate = rNum * (1 - discPct / 100);
+      const r = effectiveRate * 100;
+      const taxb = Math.round(qNum * effectiveRate * 100);
       const effectiveGst = isCompositionSupplier ? 0 : l.gst || 0;
       const totalTax = Math.round(taxb * (effectiveGst / 100));
 
@@ -804,21 +852,115 @@ export function TransactionView({
     subLabel: `${i.base_unit}${i.gst_rate ? ` • ${i.gst_rate / 1000}%` : ""}`,
   }));
 
-  // Quick items filtered by search
-  const filteredQuickItems = quickItemSearch
-    ? items.filter((i) => i.name.toLowerCase().includes(quickItemSearch.toLowerCase()))
-    : items.slice(0, 8);
-
   // Paginated visible lines (5 per page) to guarantee zero vertical page scroll
   const paginatedLines = lines.slice((linesPage - 1) * LINES_PER_PAGE, linesPage * LINES_PER_PAGE);
 
   const accentColor = isSale ? "border-t-emerald-600" : "border-t-blue-600";
 
+  const focusPostItemsTarget = () => {
+    if (discountConfig.enableSchemeDiscount) {
+      const el = document.getElementById(`${type}-scheme-disc`) as HTMLInputElement | null;
+      if (el) {
+        el.focus();
+        el.select();
+        return;
+      }
+    }
+    if (discountConfig.enableTradeOfferDiscount) {
+      const el = document.getElementById(`${type}-trade-disc`) as HTMLInputElement | null;
+      if (el) {
+        el.focus();
+        el.select();
+        return;
+      }
+    }
+    document.getElementById(`${type}-payment-mode-${paymentMode}`)?.focus();
+  };
+
   useEffect(() => {
+    if (showScreenConfig) {
+      setTimeout(() => {
+        document.getElementById(`${type}-config-opt-0`)?.focus();
+      }, 30);
+    }
+  }, [showScreenConfig, type]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const tId = setTimeout(() => {
+      document.getElementById(`${type}-bill-date`)?.focus();
+    }, 100);
+    return () => clearTimeout(tId);
+  }, [type, isActive]);
+
+  useEffect(() => {
+    if (!isActive) return;
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (showScreenConfig) {
+        if (e.key === "Escape" || e.key === "F12") {
+          e.preventDefault();
+          e.stopPropagation();
+          setShowScreenConfig(false);
+          setTimeout(() => document.getElementById(`${type}-bill-date`)?.focus(), 30);
+        }
+        return;
+      }
+
+      if (isConfirmModalOpen) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setIsConfirmModalOpen(false);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          handleFinalConfirmSave(isSale ? pendingTaxMode : "none");
+        } else if (isSale && e.key === "1") {
+          e.preventDefault();
+          handleFinalConfirmSave("with_tax");
+        } else if (isSale && e.key === "2") {
+          e.preventDefault();
+          handleFinalConfirmSave("without_tax");
+        } else if (isSale && e.key === "3") {
+          e.preventDefault();
+          handleFinalConfirmSave("whatsapp");
+        }
+        return;
+      }
+
       if (e.key === "F2") {
         e.preventDefault();
         setIsItemModalOpen(true);
+      } else if (e.key === "F3") {
+        e.preventDefault();
+        setIsPartyModalOpen(true);
+      } else if (e.altKey && (e.key === "c" || e.key === "C")) {
+        e.preventDefault();
+        document.getElementById(`${type}-party-trigger`)?.focus();
+      } else if (e.altKey && (e.key === "d" || e.key === "D")) {
+        e.preventDefault();
+        document.getElementById(`${type}-bill-date`)?.focus();
+      } else if (e.altKey && (e.key === "b" || e.key === "B")) {
+        e.preventDefault();
+        if (isSale) {
+          document.getElementById(`${type}-bill-no`)?.focus();
+        } else {
+          document.getElementById("purchase-supplier-inv")?.focus();
+        }
+      } else if (!isSale && e.altKey && (e.key === "i" || e.key === "I")) {
+        e.preventDefault();
+        setShowPurchaseImport(true);
+      } else if (e.key === "End") {
+        const activeEl = document.activeElement as HTMLInputElement | null;
+        if (
+          activeEl?.tagName !== "INPUT" ||
+          activeEl?.id === `${type}-bill-date` ||
+          activeEl?.value === ""
+        ) {
+          e.preventDefault();
+          focusPostItemsTarget();
+        }
+      } else if (e.key === "F12") {
+        e.preventDefault();
+        setShowScreenConfig((v) => !v);
       } else if (e.altKey && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
         addLine();
@@ -829,7 +971,7 @@ export function TransactionView({
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [lines, items, partyId, godownId, invoiceNo, isBillBlocked, hasOversell]);
+  }, [isActive, type, lines, items, partyId, godownId, invoiceNo, isBillBlocked, hasOversell, isConfirmModalOpen, pendingTaxMode, paymentMode, showScreenConfig, discountConfig]);
 
   return (
     <div className="h-full max-h-full flex flex-col justify-between overflow-hidden gap-2 text-ink font-body select-none">
@@ -845,7 +987,7 @@ export function TransactionView({
           >
             {isSale ? <DuotoneReceipt size={20} /> : <DuotoneTruck size={20} />}
           </div>
-          <div className="min-w-0 flex items-center gap-2">
+          <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
             <h2 className="font-serif text-base sm:text-lg font-bold tracking-tight text-ink flex items-center gap-2 truncate">
               <span>
                 {isSale
@@ -857,12 +999,35 @@ export function TransactionView({
                   : "Purchase Entry (In)"}
               </span>
             </h2>
+
+            {/* 1. Date (Left-to-Right #1, DD-MM-YYYY) */}
+            <div className="flex items-center gap-1">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">1</span>
+              <IndianDateInput
+                id={`${type}-bill-date`}
+                required
+                className="w-28 px-2 py-0.5 bg-paper border border-border rounded-lg text-xs font-mono font-bold text-ink focus:outline-none focus:ring-2 focus:ring-emerald-500 text-center"
+                value={date}
+                onChange={setDate}
+                onEnterNext={() => {
+                  if (isSale) {
+                    document.getElementById(`${type}-bill-no`)?.focus();
+                  } else {
+                    document.getElementById(`${type}-godown-select`)?.focus();
+                  }
+                }}
+              />
+            </div>
+
+            {/* 2. Bill No (Left-to-Right #2) */}
             {isSale ? (
               <div className="flex items-center gap-1.5 flex-shrink-0">
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">2</span>
                 <span className="text-[11px] text-muted font-bold">
                   {lang === "hi" ? "बिल नं:" : "Bill No:"}
                 </span>
                 <input
+                  id={`${type}-bill-no`}
                   type="text"
                   maxLength={16}
                   value={invoiceNo}
@@ -871,8 +1036,17 @@ export function TransactionView({
                     setInvoiceNo(val);
                     validateSalesInvoiceNo(val);
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      document.getElementById(`${type}-godown-select`)?.focus();
+                    } else if (e.key === "Backspace" && !invoiceNo) {
+                      e.preventDefault();
+                      document.getElementById(`${type}-bill-date`)?.focus();
+                    }
+                  }}
                   placeholder="KK/26-27/0001"
-                  className={`w-36 px-2 py-0.5 text-xs font-mono font-bold bg-paper border rounded focus:outline-none ${
+                  className={`w-36 px-2 py-0.5 text-xs font-mono font-bold bg-paper border rounded focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
                     invoiceNoError
                       ? "border-red-500 bg-red-50 text-red-900"
                       : invoiceNoWarning
@@ -897,33 +1071,42 @@ export function TransactionView({
                 {invoiceNo}
               </span>
             )}
+
+            {/* 3. Godown (Left-to-Right #3) */}
+            <div className="flex items-center gap-1 bg-paper px-2 py-0.5 rounded-lg border border-border text-xs">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">3</span>
+              <span className="text-muted font-medium">{t.common.godown}:</span>
+              <select
+                id={`${type}-godown-select`}
+                value={godownId}
+                onChange={(e) => handleGodownChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    document.getElementById(`${type}-party-trigger`)?.focus();
+                  } else if (e.key === "Backspace") {
+                    e.preventDefault();
+                    if (isSale) {
+                      document.getElementById(`${type}-bill-no`)?.focus();
+                    } else {
+                      document.getElementById(`${type}-bill-date`)?.focus();
+                    }
+                  }
+                }}
+                className="bg-transparent font-bold text-ink focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded cursor-pointer"
+              >
+                {godowns.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
-        {/* Header Right: Godown & Date inline */}
+        {/* Header Right: PDF Import & Configure (F12) */}
         <div className="flex items-center gap-2 flex-shrink-0 text-xs">
-          <div className="flex items-center gap-1 bg-paper px-2 py-1 rounded-lg border border-border">
-            <span className="text-muted font-medium">{t.common.godown}:</span>
-            <select
-              value={godownId}
-              onChange={(e) => handleGodownChange(e.target.value)}
-              className="bg-transparent font-bold text-ink focus:outline-none cursor-pointer"
-            >
-              {godowns.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <input
-            required
-            type="date"
-            className="px-2 py-1 bg-paper border border-border rounded-lg text-xs font-mono font-bold text-ink focus:outline-none cursor-pointer"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
 
           {type === "purchase" && (
             <button
@@ -936,6 +1119,157 @@ export function TransactionView({
               <span>📥 WhatsApp बिल आयात</span>
             </button>
           )}
+
+          {/* Per-Screen Bill Settings (F12) */}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="bill-screen-config-btn"
+              onClick={() => setShowScreenConfig((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold border flex items-center gap-1 cursor-pointer transition-colors ${
+                showScreenConfig ||
+                discountConfig.enableNormalDiscount ||
+                discountConfig.enableSchemeDiscount ||
+                discountConfig.enableTradeOfferDiscount
+                  ? "bg-amber-50 border-amber-400 text-amber-900"
+                  : "bg-paper border-border text-ink hover:bg-slate-100"
+              }`}
+              title={lang === "hi" ? "इस स्क्रीन की बिल व छूट सेटिंग्स (F12)" : "Configure this bill screen (F12)"}
+            >
+              <span>⚙️</span>
+              <span>{lang === "hi" ? "बिल सेटिंग्स" : "Configure"}</span>
+            </button>
+
+            {showScreenConfig && (
+              <div
+                data-testid="bill-screen-config-popover"
+                onKeyDown={(e) => {
+                  const itemsList = [
+                    document.getElementById(`${type}-config-opt-0`),
+                    document.getElementById(`${type}-config-opt-1`),
+                    document.getElementById(`${type}-config-opt-2`),
+                  ].filter(Boolean) as HTMLInputElement[];
+                  const curIdx = itemsList.indexOf(document.activeElement as HTMLInputElement);
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    itemsList[(curIdx + 1) % itemsList.length]?.focus();
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    itemsList[(curIdx - 1 + itemsList.length) % itemsList.length]?.focus();
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (curIdx >= 0) itemsList[curIdx].click();
+                  }
+                }}
+                className="absolute right-0 top-full mt-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3.5 z-50 text-xs space-y-2"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <span className="font-bold text-slate-900">
+                    ⚙️ {isSale ? (lang === "hi" ? "बिक्री बिल सेटिंग्स" : "Sale Bill Settings") : (lang === "hi" ? "खरीद बिल सेटिंग्स" : "Purchase Bill Settings")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowScreenConfig(false)}
+                    className="text-slate-400 hover:text-slate-700 font-bold cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <label className="flex items-start gap-2 cursor-pointer p-1.5 rounded-lg border border-transparent focus-within:border-emerald-500 focus-within:bg-emerald-50/70 hover:bg-slate-50">
+                  <input
+                    id={`${type}-config-opt-0`}
+                    autoFocus
+                    type="checkbox"
+                    checked={discountConfig.enableNormalDiscount}
+                    onChange={(e) => updateDiscountConfig({ enableNormalDiscount: e.target.checked })}
+                    className="mt-0.5 accent-emerald-700 focus:outline-none"
+                  />
+                  <div>
+                    <div className="font-bold text-slate-800">
+                      {lang === "hi" ? "सामान्य छूट (Normal Disc %)" : "Normal Discount (%)"}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {lang === "hi" ? "टेबल में हर आइटम पर % छूट" : "Per-item % discount column in table"}
+                    </div>
+                  </div>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer p-1.5 rounded-lg border border-transparent focus-within:border-emerald-500 focus-within:bg-emerald-50/70 hover:bg-slate-50">
+                  <input
+                    id={`${type}-config-opt-1`}
+                    type="checkbox"
+                    checked={discountConfig.enableSchemeDiscount}
+                    onChange={(e) => updateDiscountConfig({ enableSchemeDiscount: e.target.checked })}
+                    className="mt-0.5 accent-emerald-700 focus:outline-none"
+                  />
+                  <div>
+                    <div className="font-bold text-slate-800">
+                      {lang === "hi" ? "स्कीम छूट (Scheme Disc ₹)" : "Scheme Discount (₹)"}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {lang === "hi" ? "बिल पर स्कीम की विशेष छूट" : "Special scheme discount on bill"}
+                    </div>
+                  </div>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer p-1.5 rounded-lg border border-transparent focus-within:border-emerald-500 focus-within:bg-emerald-50/70 hover:bg-slate-50">
+                  <input
+                    id={`${type}-config-opt-2`}
+                    type="checkbox"
+                    checked={discountConfig.enableTradeOfferDiscount}
+                    onChange={(e) => updateDiscountConfig({ enableTradeOfferDiscount: e.target.checked })}
+                    className="mt-0.5 accent-emerald-700 focus:outline-none"
+                  />
+                  <div>
+                    <div className="font-bold text-slate-800">
+                      {lang === "hi" ? "ट्रेड / ऑफ़र छूट (Trade/Offer ₹)" : "Trade / Offer Discount (₹)"}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {lang === "hi" ? "कुल बिल राशि पर ट्रेड या ऑफ़र छूट" : "Trade or seasonal offer discount"}
+                    </div>
+                  </div>
+                </label>
+                <div className="pt-1.5 border-t border-slate-100 text-[10px] text-slate-500 font-semibold text-center">
+                  ↑/↓ Move • Space ON/OFF • Esc Close
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Top 4-Rule Simple Keyboard Strip */}
+      <div className="bg-emerald-50/90 border border-emerald-200 text-slate-800 px-3 py-1.5 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium flex-shrink-0 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+          <span>
+            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Enter</kbd>{" "}
+            {lang === "hi" ? "अगला बॉक्स" : "Next Field"}
+          </span>
+          <span>
+            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Space</kbd>{" "}
+            {lang === "hi" ? "ON/OFF बदलें" : "Toggle ON/OFF"}
+          </span>
+          <span>
+            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">↑ ↓</kbd>{" "}
+            {lang === "hi" ? "लिस्ट ऊपर-नीचे" : "Move List"}
+          </span>
+          <span>
+            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">← →</kbd>{" "}
+            {lang === "hi" ? "पेमेंट मोड" : "Pay Mode"}
+          </span>
+          <span>
+            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">F12</kbd>{" "}
+            {lang === "hi" ? "बिल सेटिंग्स" : "Bill Settings"}
+          </span>
+          <span>
+            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Esc</kbd>{" "}
+            {lang === "hi" ? "बंद/वापस" : "Back"}
+          </span>
+        </div>
+        <div>
+          <kbd className="px-1.5 py-0.5 bg-emerald-700 rounded font-mono font-bold text-white">Ctrl+Enter</kbd>{" "}
+          {lang === "hi" ? "सेव व प्रिंट" : "Save & Print"}
         </div>
       </div>
 
@@ -1104,7 +1438,7 @@ export function TransactionView({
       )}
 
       {/* 2. Main 2-Column Grid (Zero Vertical Page Scroll, 100% Fit) */}
-      <form onSubmit={handleInitiateSave} className="grid grid-cols-12 gap-2.5 flex-1 min-h-0 overflow-hidden">
+      <form ref={formRef} onSubmit={handleInitiateSave} className="grid grid-cols-12 gap-2.5 flex-1 min-h-0 overflow-hidden">
         {/* Left Column: ग्राहक selection + Quick Item Search + 5-Line Table with Pagination (col-span-8) */}
         <div
           className="col-span-12 lg:col-span-8 h-full flex flex-col justify-between bg-surface border border-border rounded-panel p-3 min-h-0 overflow-hidden shadow-2xs"
@@ -1135,12 +1469,42 @@ export function TransactionView({
               </div>
               <div data-testid="transaction-party-select">
                 <SearchableSelect
+                  triggerId={`${type}-party-trigger`}
+                  acceptSelectedOnEnter={isSale}
                   options={partyOptions}
                   value={partyId}
-                  onChange={setPartyId}
+                  onChange={(val) => {
+                    setPartyId(val);
+                    if (val) setImportedMissingParty(null);
+                  }}
+                  onBackspacePrev={() => document.getElementById(`${type}-godown-select`)?.focus()}
+                  onEnterNext={() => {
+                    if (!isSale) {
+                      document.getElementById("purchase-supplier-inv")?.focus();
+                    } else {
+                      document.getElementById(`${type}-row-item-0`)?.focus();
+                    }
+                  }}
                   placeholder={t.salePurchase.partySelectPlaceholder}
                 />
               </div>
+              {!partyId && importedMissingParty && (
+                <div
+                  data-testid="imported-missing-party-badge"
+                  className="mt-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <span className="text-amber-900 font-semibold truncate">
+                    ⚠️ {lang === "hi" ? "नई पार्टी:" : "New Party:"} <strong>{importedMissingParty.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsPartyModalOpen(true)}
+                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold flex-shrink-0 cursor-pointer"
+                  >
+                    + {lang === "hi" ? "जोड़ें" : "Add Party"}
+                  </button>
+                </div>
+              )}
             </div>
 
             {!isSale && (
@@ -1148,15 +1512,22 @@ export function TransactionView({
                 <div className="sm:col-span-4">
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-[11px] font-bold text-muted uppercase tracking-wider">
-                      सप्लायर बिल नंबर *
+                      {lang === "hi" ? "सप्लायर बिल नंबर *" : "Supplier Bill No *"}
                     </label>
                   </div>
                   <input
+                    id="purchase-supplier-inv"
                     type="text"
                     required
                     maxLength={30}
                     value={supplierInvoiceNo}
                     onChange={(e) => setSupplierInvoiceNo(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        document.getElementById("purchase-supplier-date")?.focus();
+                      }
+                    }}
                     placeholder="उदा. SUPP-101"
                     className="w-full px-2.5 py-1.5 text-xs font-mono font-bold bg-paper border border-border rounded-lg focus:outline-none focus:border-forest"
                   />
@@ -1164,138 +1535,88 @@ export function TransactionView({
                 <div className="sm:col-span-3">
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-[11px] font-bold text-muted uppercase tracking-wider">
-                      सप्लायर बिल तारीख
+                      {lang === "hi" ? "सप्लायर बिल तारीख" : "Supplier Bill Date"}
                     </label>
                   </div>
-                  <input
-                    type="date"
+                  <IndianDateInput
+                    id="purchase-supplier-date"
                     value={supplierInvoiceDate}
-                    onChange={(e) => setSupplierInvoiceDate(e.target.value)}
-                    className="w-full px-2 py-1 text-xs font-mono font-bold bg-paper border border-border rounded-lg focus:outline-none focus:border-forest"
+                    onChange={setSupplierInvoiceDate}
+                    onEnterNext={() => {
+                      document.getElementById(`${type}-row-item-0`)?.focus();
+                    }}
+                    className="w-full px-2 py-1 text-xs font-mono font-bold bg-paper border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-center"
                   />
                 </div>
               </>
             )}
 
-            {/* Quick Item Search Bar */}
-            <div className={isSale ? "sm:col-span-6 relative" : "sm:col-span-12 relative"}>
-              <div className="flex justify-between items-center mb-1">
-                <label className="text-[11px] font-bold text-muted uppercase tracking-wider">
-                  {lang === "hi" ? "सामान खोजें / जोड़ें" : "Search & Add Item"}
-                </label>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="transaction-new-item-btn"
-                    onClick={() => setIsItemModalOpen(true)}
-                    className="text-[11px] text-forest hover:underline font-bold flex items-center gap-0.5"
-                    title={lang === "hi" ? "नया सामान जोड़ें (F2)" : "Add New Item (F2)"}
-                  >
-                    + {lang === "hi" ? "नया सामान (F2)" : "New Item (F2)"}
-                  </button>
-                  <span className="text-border">|</span>
-                  <button
-                    type="button"
-                    data-testid="transaction-add-line-btn"
-                    onClick={() => addLine()}
-                    className="text-[11px] text-muted hover:text-ink font-semibold"
-                  >
-                    + खाली लाइन
-                  </button>
-                </div>
-              </div>
-              <div className="relative">
-                <input
-                  ref={quickSearchInputRef}
-                  type="text"
-                  placeholder={lang === "hi" ? "टाइप करके तुरंत जोड़ें (उदा. यूरिया)..." : "Type to filter items..."}
-                  value={quickItemSearch}
-                  onFocus={() => setIsQuickItemDropdownOpen(true)}
-                  onChange={(e) => {
-                    setQuickItemSearch(e.target.value);
-                    setIsQuickItemDropdownOpen(true);
-                  }}
-                  className="w-full text-xs px-2.5 py-2 pl-7 bg-paper border border-border rounded-lg text-ink focus:outline-none focus:ring-1 focus:ring-forest"
-                />
-                <Search size={14} className="absolute left-2 top-2.5 text-muted pointer-events-none" />
-
-                {/* Autocomplete Dropdown - Rendered via Portal directly into document.body */}
-                {isQuickItemDropdownOpen &&
-                  quickItemSearch.trim() &&
-                  createPortal(
-                    <div
-                      ref={quickSearchDropdownRef}
-                      data-testid="item-search-dropdown"
-                      data-scroll="true"
-                      style={{
-                        position: "fixed",
-                        top: `${quickSearchPos.top}px`,
-                        left: `${quickSearchPos.left}px`,
-                        width: `${quickSearchPos.width}px`,
-                        zIndex: 9999,
-                      }}
-                      className="bg-surface border border-border rounded-lg shadow-2xl max-h-48 overflow-y-auto divide-y divide-border/60"
-                    >
-                      {filteredQuickItems.length > 0 ? (
-                        filteredQuickItems.map((fi) => (
-                          <div
-                            key={fi.id}
-                            onClick={() => {
-                              addLine(fi.id.toString());
-                              setQuickItemSearch("");
-                              setIsQuickItemDropdownOpen(false);
-                            }}
-                            className="px-3 py-1.5 hover:bg-paper cursor-pointer flex items-center justify-between text-xs"
-                          >
-                            <span className="font-bold text-ink">{fi.name}</span>
-                            <span className="text-[10px] text-muted">
-                              {fi.base_unit} • + जोड़ें
-                            </span>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="p-2.5 text-center text-xs text-muted flex flex-col items-center gap-1.5">
-                          <span>{lang === "hi" ? "सामान नहीं मिला" : "No item found"}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsQuickItemDropdownOpen(false);
-                              setIsItemModalOpen(true);
-                            }}
-                            className="text-xs font-bold text-forest hover:underline flex items-center gap-1 cursor-pointer"
-                          >
-                            <Plus size={13} />
-                            <span>{lang === "hi" ? `नया सामान "${quickItemSearch}" जोड़ें` : `Add "${quickItemSearch}" as new item`}</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>,
-                    document.body
-                  )}
+            {/* Quick Toolbar Actions (No duplicate distracting search bar) */}
+            <div className={isSale ? "sm:col-span-6 flex items-end justify-end gap-2" : "sm:col-span-12 flex items-center justify-between pt-1"}>
+              <span className="text-[11px] text-muted hidden sm:inline">
+                {lang === "hi"
+                  ? "⚡ तेज़ एंट्री: नीचे टेबल में सीधे नाम लिखें और Enter से अगली लाइन पर जाएँ"
+                  : "⚡ Fast Entry: Type item directly in table below & press Enter to advance"}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="transaction-new-item-btn"
+                  onClick={() => setIsItemModalOpen(true)}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs text-emerald-800 font-bold flex items-center gap-1 cursor-pointer"
+                  title={lang === "hi" ? "नया सामान जोड़ें (F2)" : "Add New Item (F2)"}
+                >
+                  <Plus size={13} />
+                  <span>{lang === "hi" ? "नया सामान (F2)" : "New Item (F2)"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="transaction-add-line-btn"
+                  onClick={() => addLine()}
+                  className="px-2.5 py-1.5 rounded-lg bg-paper hover:bg-slate-100 border border-border text-xs text-ink font-semibold cursor-pointer"
+                >
+                  + {lang === "hi" ? "खाली लाइन" : "Add Row"}
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Lines Table: 5 Rows Max, Table Header Fixed, Zero Page Scroll */}
-          <div className="flex-1 min-h-0 overflow-y-auto my-1" data-scroll="true">
+          {/* Spreadsheet Item Grid: Crisp 1px Borders, Zero Wasted Space */}
+          <div className="flex-1 min-h-0 overflow-y-auto my-1.5 border border-slate-300 rounded-lg bg-white" data-scroll="true">
             <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-paper sticky top-0 border-b border-border text-muted font-bold z-10">
-                <tr>
-                  <th className="py-2 px-2.5 w-5/12">{t.salePurchase.itemsTableHeader.item}</th>
-                  <th className="py-2 px-2 w-20 text-right">{t.salePurchase.itemsTableHeader.qty}</th>
-                  <th className="py-2 px-2 w-14 text-center">{t.common.unit}</th>
-                  <th className="py-2 px-2 w-24 text-right">{t.salePurchase.itemsTableHeader.rate}</th>
-                  <th className="py-2 px-2 w-14 text-center">GST%</th>
+              <thead className="bg-slate-100/90 sticky top-0 border-b border-slate-300 text-slate-700 font-bold z-10">
+                <tr className="divide-x divide-slate-300">
+                  <th className="py-2 px-2 w-8 text-center">#</th>
+                  <th className="py-2 px-2.5 w-5/12">
+                    {lang === "hi" ? "आइटम का नाम (लिखें या F2)" : "Item Name (Type or F2)"}
+                  </th>
+                  <th className="py-2 px-2 w-16 text-right">{t.salePurchase.itemsTableHeader.qty}</th>
+                  <th className="py-2 px-1.5 w-12 text-center">{t.common.unit}</th>
+                  <th className="py-2 px-2 w-24 text-right">
+                    {isSale
+                      ? t.salePurchase.itemsTableHeader.rate
+                      : lang === "hi"
+                      ? "खरीद दर (₹)"
+                      : "Purchase Rate (₹)"}
+                  </th>
+                  {discountConfig.enableNormalDiscount && (
+                    <th className="py-2 px-1.5 w-14 text-right">{lang === "hi" ? "छूट%" : "Disc%"}</th>
+                  )}
+                  <th className="py-2 px-1.5 w-12 text-center">GST%</th>
                   <th className="py-2 px-2.5 w-24 text-right">{t.common.total}</th>
-                  <th className="py-2 px-1 w-8 text-center" />
+                  <th className="py-2 px-1 w-8 text-center">×</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody className="divide-y divide-slate-200">
                 {paginatedLines.map((l, localIdx) => {
                   const globalIdx = (linesPage - 1) * LINES_PER_PAGE + localIdx;
                   const q = parseFloat(l.qty || "0");
                   const r = parseFloat(l.rate || "0");
-                  const taxb = q * r;
+                  const discPct = discountConfig.enableNormalDiscount
+                    ? Math.min(100, Math.max(0, parseFloat(l.discPct || "0")))
+                    : 0;
+                  const gross = q * r;
+                  const taxb = gross - gross * (discPct / 100);
                   const effectiveGst = isCompositionSupplier ? 0 : l.gst || 0;
                   const lineAmount = taxb + (taxb * effectiveGst) / 100;
                   const availBase = (l.availableStock || 0) / 1000;
@@ -1304,84 +1625,228 @@ export function TransactionView({
                   return (
                     <tr
                       key={globalIdx}
-                      className={`hover:bg-paper/40 transition-colors ${
-                        isLineOversell ? "bg-red-50/80" : ""
+                      className={`divide-x divide-slate-200 transition-colors ${
+                        isLineOversell ? "bg-red-50/90" : "hover:bg-slate-50/70"
                       }`}
                     >
-                      <td className="py-1.5 px-2 align-middle">
+                      <td className="py-1 px-1.5 text-center font-mono text-[11px] font-bold text-slate-400 align-middle">
+                        {globalIdx + 1}
+                      </td>
+                      <td className="p-0 align-middle">
                         <SearchableSelect
+                          compact
+                          triggerId={`${type}-row-item-${globalIdx}`}
                           options={itemOptions}
                           value={l.itemId}
                           onChange={(val) => updateLine(globalIdx, "itemId", val)}
-                          placeholder={t.salePurchase.itemSelectPlaceholder}
+                          onBackspacePrev={() => {
+                            if (globalIdx === 0) {
+                              if (isSale) {
+                                document.getElementById(`${type}-party-trigger`)?.focus();
+                              } else {
+                                document.getElementById("purchase-supplier-date")?.focus();
+                              }
+                            } else if (discountConfig.enableNormalDiscount) {
+                              const prevDisc = formRef.current?.querySelector(`[data-testid="row-disc-${globalIdx - 1}"]`) as HTMLInputElement | null;
+                              prevDisc?.focus();
+                            } else {
+                              const prevRate = formRef.current?.querySelector(`[data-row-rate="${globalIdx - 1}"]`) as HTMLInputElement | null;
+                              prevRate?.focus();
+                            }
+                          }}
+                          onEnterOnEmpty={
+                            globalIdx > 0 && lines.some((x) => Boolean(x.itemId))
+                              ? () => {
+                                  if (!l.qty && !l.rate) {
+                                    setLines((prev) => prev.filter((_, idx) => idx !== globalIdx));
+                                  }
+                                  focusPostItemsTarget();
+                                }
+                              : undefined
+                          }
+                          onEnterNext={() => {
+                            const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
+                            qtyEl?.focus();
+                            qtyEl?.select();
+                          }}
+                          placeholder={
+                            lang === "hi"
+                              ? "आइटम का नाम लिखें या F2..."
+                              : "Type item name or F2..."
+                          }
+                          onCreateNew={(typedName) => {
+                            setItemModalInitialName(typedName);
+                            setItemModalTargetRow(globalIdx);
+                            setIsItemModalOpen(true);
+                          }}
+                          createNewLabel={(qText) =>
+                            lang === "hi"
+                              ? `नया जोड़ें "${qText}" (F2)`
+                              : `Create & Add "${qText}" (F2)`
+                          }
                         />
+                        {!l.itemId && l.importedLabel && (
+                          <div
+                            data-testid={`imported-missing-item-${globalIdx}`}
+                            className="mx-1.5 mb-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-[10px]"
+                          >
+                            <span className="text-amber-900 font-semibold truncate">
+                              ⚠️ {lang === "hi" ? "नया आइटम:" : "New Item:"} <strong>{l.importedLabel}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setItemModalInitialName(l.importedLabel || "");
+                                setItemModalTargetRow(globalIdx);
+                                setIsItemModalOpen(true);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold flex-shrink-0 cursor-pointer"
+                            >
+                              + {lang === "hi" ? "जोड़ें" : "Add Item"}
+                            </button>
+                          </div>
+                        )}
                         {l.itemId && (
-                          <div className="mt-0.5 text-[10px] text-muted flex items-center gap-1.5">
+                          <div className="px-2 pb-1 text-[10px] text-muted flex items-center gap-1.5">
                             <span
-                              className={`px-1.5 py-0.2 rounded font-bold ${
+                              className={`px-1 rounded font-bold ${
                                 isLineOversell
                                   ? "bg-red-100 text-red-800"
                                   : "bg-emerald-50 text-emerald-800"
                               }`}
                             >
-                              उपलब्ध: {availBase.toFixed(1)} {l.unit}
+                              {lang === "hi" ? "उपलब्ध:" : "Avail:"} {availBase.toFixed(1)} {l.unit}
                             </span>
                             {l.lastRates?.last_purchase && (
-                              <span>खरीदी: ₹{(l.lastRates.last_purchase.rate / 100).toFixed(0)}</span>
+                              <span>
+                                {lang === "hi" ? "खरीदी:" : "Last:"} ₹{(l.lastRates.last_purchase.rate / 100).toFixed(0)}
+                              </span>
                             )}
                           </div>
                         )}
                       </td>
 
-                      <td className="py-1.5 px-2 align-middle text-right">
+                      <td className="p-0 align-middle text-right">
                         <input
                           required
                           type="number"
                           step="0.01"
-                          className={`w-full px-2 py-1.5 border rounded-lg text-xs font-mono font-bold text-right ${
+                          data-row-qty={globalIdx}
+                          className={`w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:outline-none ${
                             isLineOversell
-                              ? "border-red-500 bg-red-50 text-red-900"
-                              : "border-border bg-paper focus:bg-surface focus:outline-none focus:ring-1 focus:ring-forest"
+                              ? "bg-red-50 text-red-900"
+                              : "focus:bg-emerald-50/40"
                           }`}
-                          placeholder="0.00"
+                          placeholder="0"
                           value={l.qty}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => updateLine(globalIdx, "qty", e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              const rateEl = formRef.current?.querySelector(`[data-row-rate="${globalIdx}"]`) as HTMLInputElement | null;
+                              rateEl?.focus();
+                              rateEl?.select();
+                            } else if (e.key === "Backspace" && !l.qty) {
+                              e.preventDefault();
+                              document.getElementById(`${type}-row-item-${globalIdx}`)?.focus();
+                            }
+                          }}
                         />
                       </td>
 
-                      <td className="py-1.5 px-2 align-middle text-center">
-                        <span className="text-xs font-bold text-muted">{l.unit}</span>
+                      <td className="py-1 px-1.5 align-middle text-center">
+                        <span className="text-[11px] font-bold text-slate-500">{l.unit}</span>
                       </td>
 
-                      <td className="py-1.5 px-2 align-middle text-right">
+                      <td className="p-0 align-middle text-right">
                         <input
                           required
                           type="number"
                           step="0.01"
-                          className="w-full px-2 py-1.5 border border-border bg-paper focus:bg-surface rounded-lg text-xs font-mono font-bold text-right focus:outline-none focus:ring-1 focus:ring-forest"
+                          data-row-rate={globalIdx}
+                          className="w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
                           placeholder="0.00"
                           value={l.rate}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => updateLine(globalIdx, "rate", e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (discountConfig.enableNormalDiscount) {
+                                const discEl = formRef.current?.querySelector(`[data-testid="row-disc-${globalIdx}"]`) as HTMLInputElement | null;
+                                discEl?.focus();
+                                discEl?.select();
+                                return;
+                              }
+                              if (globalIdx === lines.length - 1 && l.itemId) {
+                                pendingFocusRowRef.current = globalIdx + 1;
+                                addLine();
+                              } else {
+                                const nextItem = document.getElementById(`${type}-row-item-${globalIdx + 1}`);
+                                if (nextItem) {
+                                  nextItem.focus();
+                                } else {
+                                  const nextQty = formRef.current?.querySelector(`[data-row-qty="${globalIdx + 1}"]`) as HTMLInputElement | null;
+                                  nextQty?.focus();
+                                }
+                              }
+                            } else if (e.key === "Backspace" && !l.rate) {
+                              e.preventDefault();
+                              const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
+                              qtyEl?.focus();
+                              qtyEl?.select();
+                            }
+                          }}
                         />
                       </td>
 
-                      <td className="py-1.5 px-2 align-middle text-center font-mono text-[11px] font-bold text-muted">
+                      {discountConfig.enableNormalDiscount && (
+                        <td className="p-0 align-middle text-right">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="100"
+                            data-testid={`row-disc-${globalIdx}`}
+                            className="w-full h-full px-1.5 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
+                            placeholder="0"
+                            value={l.discPct || ""}
+                            onChange={(e) => updateLine(globalIdx, "discPct", e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                if (globalIdx === lines.length - 1 && l.itemId) {
+                                  pendingFocusRowRef.current = globalIdx + 1;
+                                  addLine();
+                                } else {
+                                  document.getElementById(`${type}-row-item-${globalIdx + 1}`)?.focus();
+                                }
+                              }
+                            }}
+                          />
+                        </td>
+                      )}
+
+                      <td className="py-1 px-1.5 align-middle text-center font-mono text-[11px] font-bold text-slate-500">
                         {effectiveGst}%
                       </td>
 
-                      <td className="py-1.5 px-2.5 align-middle text-right font-mono font-bold text-ink">
+                      <td className="py-1 px-2.5 align-middle text-right font-mono font-bold text-slate-900">
                         {formatCurrency(Math.round(lineAmount * 100))}
                       </td>
 
-                      <td className="py-1.5 px-1 align-middle text-center">
+                      <td className="py-1 px-1 align-middle text-center">
                         {lines.length > 1 && (
                           <button
                             type="button"
                             onClick={() => setLines(lines.filter((_, idx) => idx !== globalIdx))}
-                            className="p-1 text-muted hover:text-red-700 transition-colors"
+                            className="p-1 text-slate-400 hover:text-red-700 transition-colors cursor-pointer"
                             title={t.common.delete}
                           >
-                            <Trash2 size={15} />
+                            <Trash2 size={14} />
                           </button>
                         )}
                       </td>
@@ -1421,88 +1886,224 @@ export function TransactionView({
           className="col-span-12 lg:col-span-4 h-full flex flex-col justify-between bg-surface border border-border rounded-panel p-3 min-h-0 overflow-y-auto shadow-2xs"
           data-scroll="true"
         >
-          {/* Top: Rakam Breakdown Card */}
-          <div className="bg-gradient-to-br from-emerald-50/80 to-emerald-100/40 border border-emerald-200/90 rounded-xl p-2.5 flex-shrink-0 space-y-1">
-            <div className="flex justify-between text-xs text-emerald-950 font-medium">
-              <span>{lang === "hi" ? "कुल सामान (Lines):" : "Total Items (Lines):"}</span>
-              <span className="font-bold font-mono">
+          {/* Top: Bold Hero Total Card (Emerald for Sale, Royal Blue for Purchase) */}
+          <div
+            className={`rounded-xl p-3 flex-shrink-0 space-y-1.5 text-white shadow-sm ${
+              isSale
+                ? "bg-gradient-to-br from-emerald-700 to-emerald-900"
+                : "bg-gradient-to-br from-blue-600 to-blue-800"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] uppercase font-bold tracking-wider text-white/80">
+                {isSale
+                  ? lang === "hi"
+                    ? "कुल देय रकम (GRAND TOTAL)"
+                    : "GRAND TOTAL"
+                  : lang === "hi"
+                  ? "कुल खरीद रकम (PURCHASE TOTAL)"
+                  : "PURCHASE TOTAL"}
+              </span>
+              <span className="text-[11px] font-mono font-bold bg-white/15 px-1.5 py-0.5 rounded">
                 {lines.length} {lang === "hi" ? "मद" : "items"}
               </span>
             </div>
-            <div className="flex justify-between text-xs text-emerald-950 font-medium">
-              <span>{t.common.taxable}:</span>
-              <span className="font-mono font-bold">{formatCurrency(Math.round(totalTaxable * 100))}</span>
+            <div className="text-2xl sm:text-3xl font-serif font-bold num-tabular tracking-tight">
+              {formatCurrency(Math.round(grandTotalRupees * 100))}
             </div>
-            <div className="flex justify-between text-xs text-emerald-950 font-medium pb-1 border-b border-emerald-200">
-              <span>{t.common.tax} (GST):</span>
-              <span className="font-mono font-bold">{formatCurrency(Math.round(totalGst * 100))}</span>
-            </div>
-
-            {/* Grand Total Highlight */}
-            <div className="pt-0.5">
-              <span className="text-[10px] uppercase font-bold text-emerald-900 tracking-wider block">
-                {t.salePurchase.grandTotal} (कुल देय रकम)
-              </span>
-              <div className="text-2xl sm:text-3xl font-serif font-bold text-emerald-950 num-tabular tracking-tight">
-                {formatCurrency(Math.round(grandTotalRupees * 100))}
+            <div className="pt-1.5 border-t border-white/20 grid grid-cols-2 gap-2 text-xs text-white/90">
+              <div className="flex justify-between">
+                <span className="text-white/75">{t.common.taxable}:</span>
+                <span className="font-mono font-bold">{formatCurrency(Math.round(totalTaxable * 100))}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-white/75">{isSale ? "GST:" : "GST ITC:"}</span>
+                <span className="font-mono font-bold">{formatCurrency(Math.round(totalGst * 100))}</span>
               </div>
             </div>
+            {discountConfig.enableNormalDiscount && totalItemDiscount > 0 && (
+              <div className="flex justify-between text-xs text-amber-200 font-semibold">
+                <span>{lang === "hi" ? "आइटम छूट:" : "Item Discount:"}</span>
+                <span className="font-mono">- {formatCurrency(Math.round(totalItemDiscount * 100))}</span>
+              </div>
+            )}
           </div>
+
+          {(discountConfig.enableSchemeDiscount || discountConfig.enableTradeOfferDiscount) && (
+            <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5 flex-shrink-0 mt-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">6</span>
+                <span>{lang === "hi" ? "बिल छूट (F12 से बदलें)" : "Discounts (F12)"}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {discountConfig.enableSchemeDiscount && (
+                  <div>
+                    <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
+                      {lang === "hi" ? "स्कीम छूट (₹)" : "Scheme Disc (₹)"}
+                    </label>
+                    <input
+                      id={`${type}-scheme-disc`}
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={schemeDiscountRupees}
+                      onChange={(e) => setSchemeDiscountRupees(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          if (discountConfig.enableTradeOfferDiscount) {
+                            const next = document.getElementById(`${type}-trade-disc`) as HTMLInputElement | null;
+                            next?.focus();
+                            next?.select();
+                          } else {
+                            document.getElementById(`${type}-payment-mode-${paymentMode}`)?.focus();
+                          }
+                        }
+                      }}
+                      placeholder="0"
+                      className="w-full px-2 py-1 border border-slate-300 bg-white rounded-lg text-right font-mono font-bold text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600"
+                    />
+                  </div>
+                )}
+                {discountConfig.enableTradeOfferDiscount && (
+                  <div>
+                    <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
+                      {lang === "hi" ? "ट्रेड / ऑफ़र (₹)" : "Trade/Offer (₹)"}
+                    </label>
+                    <input
+                      id={`${type}-trade-disc`}
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={tradeDiscountRupees}
+                      onChange={(e) => setTradeDiscountRupees(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          document.getElementById(`${type}-payment-mode-${paymentMode}`)?.focus();
+                        }
+                      }}
+                      placeholder="0"
+                      className="w-full px-2 py-1 border border-slate-300 bg-white rounded-lg text-right font-mono font-bold text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Middle: Payment Mode Selection (3 Large Buttons) */}
           <div className="py-1.5 flex-shrink-0 space-y-1.5 border-y border-border/80 my-1">
-            <label className="block text-[11px] font-bold text-muted uppercase tracking-wider">
-              {t.common.paymentMode} *
+            <label className="flex items-center gap-1.5 text-[11px] font-bold text-muted uppercase tracking-wider">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">7</span>
+              <span>{t.common.paymentMode} *</span>
+              <span className="text-[10px] font-normal text-slate-400">(←/→, Enter)</span>
             </label>
             <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setPaymentMode("cash")}
-                className={`py-2 px-1 text-center rounded-lg text-xs font-bold border transition-all ${
-                  paymentMode === "cash"
+              {(["cash", "credit", "upi_bank"] as const).map((modeKey, idx, arr) => {
+                const isSelected = paymentMode === modeKey;
+                const activeCls =
+                  modeKey === "cash"
                     ? "bg-emerald-600 border-emerald-700 text-white shadow-xs"
-                    : "bg-paper border-border text-ink hover:bg-forest/10"
-                }`}
-              >
-                {lang === "hi" ? "नकद" : "Cash"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMode("credit")}
-                className={`py-2 px-1 text-center rounded-lg text-xs font-bold border transition-all ${
-                  paymentMode === "credit"
+                    : modeKey === "credit"
                     ? "bg-amber-600 border-amber-700 text-white shadow-xs"
-                    : "bg-paper border-border text-ink hover:bg-forest/10"
-                }`}
-              >
-                {lang === "hi" ? "उधार" : "Credit"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMode("upi_bank")}
-                className={`py-2 px-1 text-center rounded-lg text-xs font-bold border transition-all ${
-                  paymentMode === "upi_bank"
-                    ? "bg-blue-600 border-blue-700 text-white shadow-xs"
-                    : "bg-paper border-border text-ink hover:bg-forest/10"
-                }`}
-              >
-                {lang === "hi" ? "बैंक/UPI" : "Bank/UPI"}
-              </button>
+                    : "bg-blue-600 border-blue-700 text-white shadow-xs";
+                const label =
+                  modeKey === "cash"
+                    ? lang === "hi"
+                      ? "नकद"
+                      : "Cash"
+                    : modeKey === "credit"
+                    ? lang === "hi"
+                      ? "उधार"
+                      : "Credit"
+                    : lang === "hi"
+                    ? "बैंक/UPI"
+                    : "Bank/UPI";
+                return (
+                  <button
+                    key={modeKey}
+                    id={`${type}-payment-mode-${modeKey}`}
+                    type="button"
+                    onClick={() => setPaymentMode(modeKey)}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight") {
+                        e.preventDefault();
+                        const nextMode = arr[(idx + 1) % arr.length];
+                        setPaymentMode(nextMode);
+                        document.getElementById(`${type}-payment-mode-${nextMode}`)?.focus();
+                      } else if (e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        const prevMode = arr[(idx - 1 + arr.length) % arr.length];
+                        setPaymentMode(prevMode);
+                        document.getElementById(`${type}-payment-mode-${prevMode}`)?.focus();
+                      } else if (e.key === "Backspace") {
+                        e.preventDefault();
+                        if (discountConfig.enableTradeOfferDiscount) {
+                          document.getElementById(`${type}-trade-disc`)?.focus();
+                        } else if (discountConfig.enableSchemeDiscount) {
+                          document.getElementById(`${type}-scheme-disc`)?.focus();
+                        } else {
+                          document.getElementById(`${type}-row-item-${Math.max(0, lines.length - 1)}`)?.focus();
+                        }
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (modeKey === "credit") {
+                          const paidEl = document.getElementById(`${type}-credit-paid-amount`) as HTMLInputElement | null;
+                          if (paidEl) {
+                            paidEl.focus();
+                            paidEl.select();
+                            return;
+                          }
+                        }
+                        if (lines.length > 0 && !isBillBlocked && !hasOversell) {
+                          handleInitiateSaveWithMode(isSale ? "with_tax" : "none");
+                        }
+                      }
+                    }}
+                    className={`py-2 px-1 text-center rounded-lg text-xs font-bold border transition-all focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                      isSelected ? activeCls : "bg-paper border-border text-ink hover:bg-forest/10"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
 
             {paymentMode === "credit" && (
               <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
                 <div>
                   <span className="text-[10px] text-muted font-bold uppercase block mb-0.5">
-                    {lang === "hi" ? "प्राप्त रकम (₹)" : "Received Amount (₹)"}
+                    {isSale
+                      ? lang === "hi"
+                        ? "प्राप्त रकम (₹)"
+                        : "Received Amount (₹)"
+                      : lang === "hi"
+                      ? "चुकाई रकम (₹)"
+                      : "Paid Amount (₹)"}
                   </span>
                   <input
+                    id={`${type}-credit-paid-amount`}
                     type="number"
                     step="0.01"
-                    className="w-full px-2 py-1.5 border border-border bg-paper rounded-lg font-mono font-bold text-ink"
+                    className="w-full px-2 py-1.5 border border-border bg-paper rounded-lg font-mono font-bold text-ink focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     placeholder="0.00"
                     value={paidAmountRupees}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onWheel={(e) => e.currentTarget.blur()}
                     onChange={(e) => setPaidAmountRupees(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (lines.length > 0 && !isBillBlocked && !hasOversell) {
+                          handleInitiateSaveWithMode(isSale ? "with_tax" : "none");
+                        }
+                      } else if (e.key === "Backspace" && !paidAmountRupees) {
+                        e.preventDefault();
+                        document.getElementById(`${type}-payment-mode-credit`)?.focus();
+                      }
+                    }}
                   />
                 </div>
                 <div>
@@ -1729,6 +2330,7 @@ export function TransactionView({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
+                      autoFocus={pendingTaxMode === "with_tax"}
                       data-testid="confirm-save-with-tax"
                       onClick={() => handleFinalConfirmSave("with_tax")}
                       className={`p-2.5 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-sm transition-all hover:scale-[1.02] ${
@@ -1822,35 +2424,68 @@ export function TransactionView({
       <AddPartyModal
         isOpen={isPartyModalOpen}
         defaultType={pType}
-        onClose={() => setIsPartyModalOpen(false)}
+        onClose={() => {
+          setIsPartyModalOpen(false);
+          setTimeout(() => document.getElementById(`${type}-party-trigger`)?.focus(), 60);
+        }}
         onSuccess={(newPartyId: number) => {
           loadAllData();
           setPartyId(newPartyId.toString());
           setIsPartyModalOpen(false);
+          setTimeout(() => {
+            if (isSale) {
+              document.getElementById(`${type}-row-item-0`)?.focus();
+            } else {
+              document.getElementById("purchase-supplier-inv")?.focus();
+            }
+          }, 80);
         }}
         t={t}
       />
 
-      {/* Add New Item Modal (F2 shortcut or button) */}
+      {/* Add New Item Modal (F2 shortcut, button, or inline Create & Add) */}
       <AddItemModal
         isOpen={isItemModalOpen}
-        onClose={() => setIsItemModalOpen(false)}
+        initialName={itemModalInitialName}
+        defaultGodownId={parseInt(godownId) || 1}
+        onClose={() => {
+          const fallbackRow = itemModalTargetRow ?? 0;
+          setIsItemModalOpen(false);
+          setItemModalInitialName("");
+          setItemModalTargetRow(null);
+          setTimeout(() => document.getElementById(`${type}-row-item-${fallbackRow}`)?.focus(), 60);
+        }}
         onSuccess={async (newItemId: number) => {
+          let targetRowIdx = itemModalTargetRow;
           try {
             const freshItems = await invoke<Item[]>("get_items_cmd");
             setItems(freshItems);
-            // Auto add or select in last empty line or new line
-            const emptyIdx = lines.findIndex((l) => !l.itemId);
-            if (emptyIdx !== -1) {
-              updateLine(emptyIdx, "itemId", newItemId.toString());
+            if (targetRowIdx !== null && targetRowIdx < lines.length) {
+              updateLine(targetRowIdx, "itemId", newItemId.toString(), freshItems);
             } else {
-              addLine(newItemId.toString());
+              const emptyIdx = lines.findIndex((l) => !l.itemId);
+              if (emptyIdx !== -1) {
+                targetRowIdx = emptyIdx;
+                updateLine(emptyIdx, "itemId", newItemId.toString(), freshItems);
+              } else {
+                targetRowIdx = lines.length;
+                addLine(newItemId.toString());
+              }
             }
           } catch (e) {
             console.error("Error refreshing items after add:", e);
+            targetRowIdx = lines.length;
             addLine(newItemId.toString());
           }
+          const finalRow = targetRowIdx ?? 0;
           setIsItemModalOpen(false);
+          setItemModalInitialName("");
+          setItemModalTargetRow(null);
+          setTimeout(() => {
+            const qtyEl = formRef.current?.querySelector(`[data-row-qty="${finalRow}"]`) as HTMLInputElement | null;
+            qtyEl?.focus();
+            qtyEl?.select();
+          }, 90);
         }}
         t={t}
         lang={lang}
@@ -1862,6 +2497,17 @@ export function TransactionView({
           isOpen={showPurchaseImport}
           onClose={() => setShowPurchaseImport(false)}
           onApplyToForm={handleApplyExtractedData}
+          existingParties={parties}
+          existingItems={items}
+          onQuickAddParty={(name, gstin) => {
+            setImportedMissingParty({ name, gstin });
+            setShowPurchaseImport(false);
+            setIsPartyModalOpen(true);
+          }}
+          onQuickAddItem={() => {
+            setShowPurchaseImport(false);
+            setIsItemModalOpen(true);
+          }}
           lang={lang}
         />
       )}

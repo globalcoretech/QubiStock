@@ -18,6 +18,7 @@ import { PartiesView } from "./views/PartiesView";
 import { ItemsView } from "./views/ItemsView";
 import { TallyImportView } from "./views/TallyImportView";
 import { ReportsView } from "./views/ReportsView";
+import { DayBookView } from "./views/DayBookView";
 import { SettingsView } from "./views/SettingsView";
 import { PrinterSetupView } from "./views/PrinterSetupView";
 import { PaymentView } from "./views/PaymentView";
@@ -327,11 +328,48 @@ export default function App() {
           e.preventDefault();
           handleReturnBack();
         }
+      } else if (!isQuickGoToOpen && !document.querySelector(".fixed.inset-0")) {
+        // Global screen-selection shortcuts (Tally/Marg style)
+        const isBillBlocked =
+          !settings.shopName?.trim() || (settings.isGstRegistered && !settings.gstin?.trim());
+        const isStaff = currentUser.role === "staff";
+
+        if (e.altKey && e.key === "1") {
+          e.preventDefault();
+          setCurrentView("Dashboard");
+        } else if (e.altKey && e.key === "2") {
+          e.preventDefault();
+          setCurrentView("DayBook");
+        } else if ((e.altKey && e.key === "3") || e.key === "F8") {
+          e.preventDefault();
+          if (!isBillBlocked) setCurrentView("Sale");
+        } else if ((e.altKey && e.key === "4") || e.key === "F9") {
+          e.preventDefault();
+          if (!isStaff) setCurrentView("Purchase");
+        } else if ((e.altKey && e.key === "5") || e.key === "F6") {
+          e.preventDefault();
+          setCurrentView("Payment");
+        } else if (e.altKey && e.key === "6") {
+          e.preventDefault();
+          setCurrentView("Stock");
+        } else if (e.altKey && e.key === "7") {
+          e.preventDefault();
+          setCurrentView("Len-Den");
+        } else if (e.altKey && e.key === "8") {
+          e.preventDefault();
+          if (!isStaff) setCurrentView("Reports");
+        } else if (e.altKey && (e.key === "m" || e.key === "M")) {
+          e.preventDefault();
+          const activeNav = document.querySelector<HTMLButtonElement>(
+            `[data-testid="nav-${currentView}"]`
+          ) || document.querySelector<HTMLButtonElement>('[data-testid^="nav-"]');
+          activeNav?.focus();
+        }
       }
     };
     window.addEventListener("keydown", onGlobalKey);
     return () => window.removeEventListener("keydown", onGlobalKey);
-  }, [currentUser, isLocked, isQuickGoToOpen, returnViewStack]);
+  }, [currentUser, isLocked, isQuickGoToOpen, returnViewStack, currentView, settings]);
 
   const updateSettings = async (newSettings: AppSettings) => {
     try {
@@ -806,10 +844,27 @@ export default function App() {
                   />
                 )}
 
+                {currentView === "DayBook" && (
+                  <DayBookView
+                    settings={settings}
+                    refreshTrigger={refreshTrigger}
+                    onPrintInvoice={openPrintModal}
+                    onAlterInvoice={(invNo, type) => {
+                      setAlteringInvoice({ invoiceNo: invNo, type });
+                      setCurrentView(type === "sale" ? "Sale" : "Purchase");
+                      triggerGlobalRefresh();
+                    }}
+                    onNavigate={handleQuickNavigate}
+                    t={t}
+                    lang={lang}
+                  />
+                )}
+
                 {(currentView === "Sale" || keepSaleMounted) && (
                   <div className={currentView === "Sale" ? "h-full" : "hidden"}>
                     <TransactionView
                       type="sale"
+                      isActive={currentView === "Sale"}
                       settings={settings}
                       refreshTrigger={refreshTrigger}
                       onRefresh={triggerGlobalRefresh}
@@ -828,6 +883,7 @@ export default function App() {
                   <div className={currentView === "Purchase" ? "h-full" : "hidden"}>
                     <TransactionView
                       type="purchase"
+                      isActive={currentView === "Purchase"}
                       settings={settings}
                       refreshTrigger={refreshTrigger}
                       onRefresh={triggerGlobalRefresh}

@@ -185,6 +185,11 @@ pub const PERMISSION_TABLE: &[CommandPermission] = &[
     CommandPermission { name: "print_bill", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "log_invoice_print_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_last_invoice_print_mode_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "export_invoice_pdf_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "open_file_in_explorer_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "open_external_url_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "copy_file_to_clipboard_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "get_daybook_payments_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_backup_status_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_settings_cmd", min_role: MinimumRole::Staff, allowed_while_locked: true, masked_for_staff: false },
 
@@ -279,6 +284,11 @@ pub const PERMISSION_MATRIX: &[(&str, MinimumRole)] = &[
     ("print_bill", MinimumRole::Staff),
     ("log_invoice_print_cmd", MinimumRole::Staff),
     ("get_last_invoice_print_mode_cmd", MinimumRole::Staff),
+    ("export_invoice_pdf_cmd", MinimumRole::Staff),
+    ("open_file_in_explorer_cmd", MinimumRole::Staff),
+    ("open_external_url_cmd", MinimumRole::Staff),
+    ("copy_file_to_clipboard_cmd", MinimumRole::Staff),
+    ("get_daybook_payments_cmd", MinimumRole::Staff),
     ("get_backup_status_cmd", MinimumRole::Staff),
     ("get_settings_cmd", MinimumRole::Staff),
 

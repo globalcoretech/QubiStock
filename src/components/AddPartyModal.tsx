@@ -118,7 +118,28 @@ export function AddPartyModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.ctrlKey) {
+              const target = e.target as HTMLElement;
+              if (target.tagName === "INPUT" || target.tagName === "SELECT") {
+                const form = e.currentTarget;
+                const focusables = Array.from(
+                  form.querySelectorAll<HTMLElement>("input:not([disabled]), select:not([disabled]), button[type='submit']:not([disabled])")
+                );
+                const idx = focusables.indexOf(target);
+                if (idx >= 0 && idx < focusables.length - 1) {
+                  e.preventDefault();
+                  const next = focusables[idx + 1];
+                  next.focus();
+                  if (next instanceof HTMLInputElement) next.select();
+                }
+              }
+            }
+          }}
+          className="space-y-4"
+        >
           <div>
             <label className="block mb-1 text-xs font-medium text-slate-600 uppercase tracking-wider">
               {t.common.party} *

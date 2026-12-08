@@ -6239,6 +6239,67 @@ pub fn copy_file_to_clipboard_cmd(path: String) -> Result<(), String> {
     crate::whatsapp::copy_file_to_clipboard_impl(&path)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DayBookPaymentEntry {
+    pub id: i64,
+    pub date: String,
+    pub party_id: i64,
+    pub party_name: String,
+    pub party_type: String,
+    pub ref_id: Option<String>,
+    pub debit: i64,
+    pub credit: i64,
+    pub payment_mode: String,
+    pub remark: Option<String>,
+}
+
+#[command]
+pub fn get_daybook_payments_cmd(
+    app: AppHandle,
+    from_date: String,
+    to_date: String,
+) -> Result<Vec<DayBookPaymentEntry>, String> {
+    let conn = get_conn(&app)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT pl.id, pl.date, pl.party_id, COALESCE(p.name, 'Party'), COALESCE(p.type, 'customer'),
+                    pl.ref_id, pl.debit, pl.credit, COALESCE(pl.payment_mode, 'cash'), pl.remark
+             FROM party_ledger pl
+             LEFT JOIN parties p ON p.id = pl.party_id
+             WHERE pl.type = 'payment'
+               AND COALESCE(pl.status, 'active') <> 'cancelled'
+               AND pl.date >= ?1
+               AND pl.date <= ?2
+             ORDER BY pl.date DESC, pl.id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(params![from_date, to_date], |row| {
+            Ok(DayBookPaymentEntry {
+                id: row.get(0)?,
+                date: row.get(1)?,
+                party_id: row.get(2)?,
+                party_name: row.get(3)?,
+                party_type: row.get(4)?,
+                ref_id: row.get(5)?,
+                debit: row.get(6)?,
+                credit: row.get(7)?,
+                payment_mode: row.get(8)?,
+                remark: row.get(9)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut list = Vec::new();
+    for r in rows {
+        if let Ok(item) = r {
+            list.push(item);
+        }
+    }
+    Ok(list)
+}
+
 
 
 

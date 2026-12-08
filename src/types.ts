@@ -1,5 +1,6 @@
 export type View = 
   | "Dashboard" 
+  | "DayBook"
   | "Items" 
   | "Parties" 
   | "Stock" 

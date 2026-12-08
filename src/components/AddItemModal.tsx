@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { X, Plus, AlertCircle } from "./icons";
 import { Translations, Language } from "../i18n";
 import { GstStatus } from "../types";
+import { localTodayIso } from "../utils/dateUtils";
 
 interface AddItemModalProps {
   isOpen: boolean;
@@ -11,6 +12,8 @@ interface AddItemModalProps {
   onSuccess: (newItemId: number) => void;
   t: Translations;
   lang: Language;
+  initialName?: string;
+  defaultGodownId?: number;
 }
 
 export function AddItemModal({
@@ -19,12 +22,15 @@ export function AddItemModal({
   onSuccess,
   t,
   lang,
+  initialName = "",
+  defaultGodownId = 1,
 }: AddItemModalProps) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [unit, setUnit] = useState("kg");
   const [hsn, setHsn] = useState("");
   const [gstStatus, setGstStatus] = useState<GstStatus>("taxable");
   const [gstRate, setGstRate] = useState("5");
+  const [openingStock, setOpeningStock] = useState("");
   const [altUnit, setAltUnit] = useState("");
   const [factor, setFactor] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -32,17 +38,18 @@ export function AddItemModal({
 
   useEffect(() => {
     if (isOpen) {
-      setName("");
+      setName(initialName || "");
       setUnit("kg");
       setHsn("");
       setGstStatus("taxable");
       setGstRate("5");
+      setOpeningStock("");
       setAltUnit("");
       setFactor("");
       setErrorMsg("");
       setIsSaving(false);
     }
-  }, [isOpen]);
+  }, [isOpen, initialName]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -102,6 +109,17 @@ export function AddItemModal({
         });
       }
 
+      const opQty = parseFloat(openingStock);
+      if (!isNaN(opQty) && opQty > 0) {
+        await invoke("add_opening_stock_cmd", {
+          itemId: id,
+          godownId: defaultGodownId || 1,
+          qty: Math.round(opQty * 1000),
+          unit,
+          date: localTodayIso(),
+        });
+      }
+
       setIsSaving(false);
       onSuccess(id);
       onClose();
@@ -145,7 +163,28 @@ export function AddItemModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.ctrlKey) {
+              const target = e.target as HTMLElement;
+              if (target.tagName === "INPUT" || target.tagName === "SELECT") {
+                const form = e.currentTarget;
+                const focusables = Array.from(
+                  form.querySelectorAll<HTMLElement>("input:not([disabled]), select:not([disabled]), button[type='submit']:not([disabled])")
+                );
+                const idx = focusables.indexOf(target);
+                if (idx >= 0 && idx < focusables.length - 1) {
+                  e.preventDefault();
+                  const next = focusables[idx + 1];
+                  next.focus();
+                  if (next instanceof HTMLInputElement) next.select();
+                }
+              }
+            }
+          }}
+          className="space-y-3.5"
+        >
           <div>
             <label className="block mb-1 text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
               {lang === "hi" ? "सामान का नाम" : "Item Name"} *
@@ -229,6 +268,23 @@ export function AddItemModal({
                 </select>
               </div>
             )}
+          </div>
+
+          <div className="pt-2 border-t border-slate-100">
+            <label className="block mb-1 text-[11px] font-bold text-slate-600">
+              {lang === "hi"
+                ? `ओपनिंग स्टॉक / शुरुआती मात्रा (${unit}) — Sale के लिए तुरंत उपलब्ध`
+                : `Opening Stock (${unit}) — Optional, ready for immediate sale`}
+            </label>
+            <input
+              type="number"
+              step="any"
+              min="0"
+              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-emerald-600 font-mono"
+              placeholder={lang === "hi" ? "जैसे: 50 (खाली छोड़ें यदि 0 हो)" : "e.g. 50 (leave blank if 0)"}
+              value={openingStock}
+              onChange={(e) => setOpeningStock(e.target.value)}
+            />
           </div>
 
           <div className="pt-2 border-t border-slate-100">

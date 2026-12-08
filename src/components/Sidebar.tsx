@@ -121,6 +121,16 @@ export function Sidebar({
       activeBg: "bg-teal-900/60 text-white font-semibold shadow-xs",
     },
     {
+      id: "DayBook",
+      titleHi: "दैनिक बही",
+      titleEn: "Day Book",
+      icon: DuotoneBook,
+      tileBg: "bg-cyan-950/60 text-cyan-300 group-hover:bg-cyan-900",
+      tileText: "text-cyan-300",
+      activeBorder: "border-cyan-400",
+      activeBg: "bg-cyan-900/60 text-white font-semibold shadow-xs",
+    },
+    {
       id: "Sale",
       titleHi: "बिल बनाओ",
       titleEn: "Sale (Bill)",
@@ -184,16 +194,24 @@ export function Sidebar({
 
   const isStaff = currentUser?.role === "staff";
 
-  // Secondary items shown inside "और" flyout
-  const allFlyoutItems: { id: View; titleHi: string; titleEn: string; icon: any }[] = [
-    { id: "Items", titleHi: "सामान सूची", titleEn: "Items List", icon: Tags },
-    { id: "Parties", titleHi: "पार्टी खाता", titleEn: "Parties", icon: Users },
-    { id: "Opening Stock", titleHi: "ओपनिंग स्टॉक", titleEn: "Opening Stock", icon: Package },
-    { id: "Stock Adjustment", titleHi: "स्टॉक सुधार", titleEn: "Stock Adjustment", icon: SlidersHorizontal },
-    { id: "Tally Import", titleHi: "टैली इम्पोर्ट", titleEn: "Tally Import", icon: RefreshCw },
-    { id: "PrinterSetup", titleHi: "प्रिंटर सेटअप", titleEn: "Printer Setup", icon: Printer },
-    { id: "Backup", titleHi: "बैकअप", titleEn: "Backup", icon: Database },
-    { id: "Settings", titleHi: "सेटिंग्स", titleEn: "Settings", icon: Settings },
+  // Secondary items shown inside "Masters & Setup" flyout, organized into 2 clear groups
+  const allFlyoutItems: {
+    id: View;
+    group: "masters" | "setup";
+    titleHi: string;
+    titleEn: string;
+    subHi: string;
+    subEn: string;
+    icon: any;
+  }[] = [
+    { id: "Items", group: "masters", titleHi: "सामान सूची", titleEn: "Items List", subHi: "नया आइटम, रेट व GST", subEn: "Add items, rates & GST", icon: Tags },
+    { id: "Parties", group: "masters", titleHi: "पार्टी सूची", titleEn: "Parties", subHi: "ग्राहक व सप्लायर जोड़ें", subEn: "Customers & suppliers", icon: Users },
+    { id: "Opening Stock", group: "masters", titleHi: "ओपनिंग स्टॉक", titleEn: "Opening Stock", subHi: "शुरुआती स्टॉक भरें", subEn: "Initial stock balance", icon: Package },
+    { id: "Stock Adjustment", group: "masters", titleHi: "स्टॉक सुधार", titleEn: "Stock Adjustment", subHi: "खराब / अतिरिक्त स्टॉक", subEn: "Adjust damaged or extra", icon: SlidersHorizontal },
+    { id: "PrinterSetup", group: "setup", titleHi: "प्रिंटर सेटअप", titleEn: "Printer Setup", subHi: "प्रिंटर व बिल साइज", subEn: "Printer & paper format", icon: Printer },
+    { id: "Backup", group: "setup", titleHi: "डेटा बैकअप", titleEn: "Backup", subHi: "सुरक्षित बैकअप व रीस्टोर", subEn: "Database backup & restore", icon: Database },
+    { id: "Tally Import", group: "setup", titleHi: "टैली इम्पोर्ट", titleEn: "Tally Import", subHi: "Tally XML से डेटा लाएं", subEn: "Import from Tally XML", icon: RefreshCw },
+    { id: "Settings", group: "setup", titleHi: "सेटिंग्स", titleEn: "Settings", subHi: "दुकान, GST व अपडेट", subEn: "Shop, GST & updates", icon: Settings },
   ];
 
   const flyoutItems = isStaff
@@ -303,13 +321,37 @@ export function Sidebar({
 
       {/* 2. Exactly 7 Main Navigation Items - Fits vertically without any page scroll */}
       <nav
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            const buttons = Array.from(
+              e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")
+            );
+            const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            if (idx !== -1) {
+              e.preventDefault();
+              const nextIdx =
+                e.key === "ArrowDown"
+                  ? (idx + 1) % buttons.length
+                  : (idx - 1 + buttons.length) % buttons.length;
+              buttons[nextIdx]?.focus();
+            }
+          }
+        }}
         className={`flex-1 ${isCollapsed ? "px-1.5" : "px-2"} py-2 space-y-1 overflow-y-auto flex flex-col justify-start`}
         data-scroll="true"
       >
-        {primaryNavItems.map((item) => {
+        {primaryNavItems.map((item, navIdx) => {
           const isActive = currentView === item.id;
           const IconComp = item.icon;
           const title = lang === "hi" ? item.titleHi : item.titleEn;
+          const shortcutHint =
+            item.id === "Sale"
+              ? "F8"
+              : item.id === "Purchase"
+              ? "F9"
+              : item.id === "Payment"
+              ? "F6"
+              : `Alt+${navIdx + 1}`;
           const isBillBlocked =
             item.id === "Sale" &&
             (!settings.shopName?.trim() || (settings.isGstRegistered && !settings.gstin?.trim()));
@@ -354,15 +396,20 @@ export function Sidebar({
               </div>
 
               {!isCollapsed && (
-                <div className="flex flex-col min-w-0">
-                  <span className="font-medium text-[15px] truncate tracking-tight">
-                    {title}
-                  </span>
-                  {isBillBlocked && (
-                    <span className="text-[10px] text-amber-300 font-semibold truncate leading-tight">
-                      {lang === "hi" ? "पहले दुकान की जानकारी भरें" : "Fill shop details first"}
+                <div className="flex items-center justify-between gap-1.5 flex-1 min-w-0">
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-medium text-[15px] truncate tracking-tight">
+                      {title}
                     </span>
-                  )}
+                    {isBillBlocked && (
+                      <span className="text-[10px] text-amber-300 font-semibold truncate leading-tight">
+                        {lang === "hi" ? "पहले दुकान की जानकारी भरें" : "Fill shop details first"}
+                      </span>
+                    )}
+                  </div>
+                  <kbd className="px-1.5 py-0.5 rounded bg-black/20 text-[9px] font-mono font-bold text-white/70 flex-shrink-0">
+                    {shortcutHint}
+                  </kbd>
                 </div>
               )}
             </button>
@@ -409,8 +456,8 @@ export function Sidebar({
 
             {!isCollapsed && (
               <div className="flex items-center justify-between flex-1 min-w-0">
-                <span className="font-medium text-[15px] truncate">
-                  {lang === "hi" ? "और" : "More"}
+                <span className="font-medium text-[14px] truncate">
+                  {lang === "hi" ? "मास्टर्स व सेटिंग्स" : "Masters & Setup"}
                 </span>
                 <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-forest-dark/80 text-surface/60">
                   {flyoutItems.length}
@@ -433,39 +480,95 @@ export function Sidebar({
                   maxHeight: "calc(100vh - 16px)",
                   zIndex: 9999,
                 }}
-                className="bg-surface text-ink rounded-panel border border-border shadow-2xl p-2 w-56 animate-in fade-in zoom-in-95 duration-150 select-none overflow-y-auto"
+                className="bg-surface text-ink rounded-panel border border-border shadow-2xl p-2.5 w-72 animate-in fade-in zoom-in-95 duration-150 select-none overflow-y-auto"
               >
-                <div className="px-2.5 py-1.5 border-b border-border/70 text-[11px] font-bold text-muted uppercase tracking-wider">
-                  {lang === "hi" ? "अन्य सेवाएं एवं सेटिंग्स" : "More Modules & Settings"}
+                <div className="px-2 py-1 text-[10px] font-black text-emerald-800 uppercase tracking-wider">
+                  📦 {lang === "hi" ? "सामान, पार्टी व स्टॉक" : "Inventory & Parties"}
                 </div>
                 <div className="py-1 space-y-0.5">
-                  {flyoutItems.map((fi) => {
-                    const isCurrent = currentView === fi.id;
-                    const IconComponent = fi.icon;
-                    const label = lang === "hi" ? fi.titleHi : fi.titleEn;
-                    return (
-                      <button
-                        key={fi.id}
-                        type="button"
-                        data-testid={`nav-${fi.id}`}
-                        onClick={() => {
-                          setIsFlyoutOpen(false);
-                          onNavigate(fi.id);
-                        }}
-                        className={`w-full text-left px-2.5 py-2 rounded-lg text-sm flex items-center gap-2.5 transition-colors cursor-pointer ${
-                          isCurrent
-                            ? "bg-forest text-surface font-semibold shadow-2xs"
-                            : "text-ink/80 hover:bg-paper hover:text-ink font-medium"
-                        }`}
-                      >
-                        <IconComponent
-                          size={17}
-                          className={isCurrent ? "text-marigold" : "text-muted"}
-                        />
-                        <span className="truncate">{label}</span>
-                      </button>
-                    );
-                  })}
+                  {flyoutItems
+                    .filter((fi) => fi.group === "masters")
+                    .map((fi) => {
+                      const isCurrent = currentView === fi.id;
+                      const IconComponent = fi.icon;
+                      const label = lang === "hi" ? fi.titleHi : fi.titleEn;
+                      const sub = lang === "hi" ? fi.subHi : fi.subEn;
+                      return (
+                        <button
+                          key={fi.id}
+                          type="button"
+                          data-testid={`nav-${fi.id}`}
+                          onClick={() => {
+                            setIsFlyoutOpen(false);
+                            onNavigate(fi.id);
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-sm flex items-center gap-2.5 transition-colors cursor-pointer ${
+                            isCurrent
+                              ? "bg-forest text-surface font-semibold shadow-2xs"
+                              : "text-ink/90 hover:bg-paper hover:text-ink font-medium"
+                          }`}
+                        >
+                          <IconComponent
+                            size={17}
+                            className={isCurrent ? "text-marigold flex-shrink-0" : "text-emerald-700 flex-shrink-0"}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate leading-tight">{label}</div>
+                            <div className={`text-[10px] truncate ${isCurrent ? "text-surface/75" : "text-muted"}`}>
+                              {sub}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+
+                {flyoutItems.some((fi) => fi.group === "setup") && (
+                  <>
+                    <div className="mt-1.5 pt-1.5 border-t border-border/70 px-2 py-1 text-[10px] font-black text-slate-600 uppercase tracking-wider">
+                      ⚙️ {lang === "hi" ? "प्रिंटर, बैकअप व सेटिंग्स" : "Setup & Backup"}
+                    </div>
+                    <div className="py-1 space-y-0.5">
+                      {flyoutItems
+                        .filter((fi) => fi.group === "setup")
+                        .map((fi) => {
+                          const isCurrent = currentView === fi.id;
+                          const IconComponent = fi.icon;
+                          const label = lang === "hi" ? fi.titleHi : fi.titleEn;
+                          const sub = lang === "hi" ? fi.subHi : fi.subEn;
+                          return (
+                            <button
+                              key={fi.id}
+                              type="button"
+                              data-testid={`nav-${fi.id}`}
+                              onClick={() => {
+                                setIsFlyoutOpen(false);
+                                onNavigate(fi.id);
+                              }}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-sm flex items-center gap-2.5 transition-colors cursor-pointer ${
+                                isCurrent
+                                  ? "bg-forest text-surface font-semibold shadow-2xs"
+                                  : "text-ink/90 hover:bg-paper hover:text-ink font-medium"
+                              }`}
+                            >
+                              <IconComponent
+                                size={17}
+                                className={isCurrent ? "text-marigold flex-shrink-0" : "text-slate-600 flex-shrink-0"}
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate leading-tight">{label}</div>
+                                <div className={`text-[10px] truncate ${isCurrent ? "text-surface/75" : "text-muted"}`}>
+                                  {sub}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </>
+                )}
+
+                <div className="py-0.5">
 
                   {/* Flyout Exit Button */}
                   <div className="pt-1.5 mt-1.5 border-t border-forest-2/20">

@@ -18,3 +18,6 @@ screenshots/
 bills-preview/
 .serena/
 installer/*.exe
+installer/*.zip
+installer/key.txt
+installer.zip

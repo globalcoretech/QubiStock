@@ -359,9 +359,9 @@ describe("Auth & Role Security Frontend Tests", () => {
         );
       });
 
-      // Owner "और" count is 8
+      // Owner "Masters & Setup" count is 8
       const ownerMoreBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("और") || b.textContent?.includes("More")
+        b.getAttribute("data-testid") === "nav-More" || b.textContent?.includes("मास्टर्स व सेटिंग्स")
       );
       expect(ownerMoreBtn).toBeTruthy();
       expect(ownerMoreBtn?.textContent).toContain("8");
@@ -387,9 +387,9 @@ describe("Auth & Role Security Frontend Tests", () => {
         );
       });
 
-      // Staff "और" count is 3
+      // Staff "Masters & Setup" count is 3
       const staffMoreBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("और") || b.textContent?.includes("More")
+        b.getAttribute("data-testid") === "nav-More" || b.textContent?.includes("मास्टर्स व सेटिंग्स")
       );
       expect(staffMoreBtn).toBeTruthy();
       expect(staffMoreBtn?.textContent).toContain("3");

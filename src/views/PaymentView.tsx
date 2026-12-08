@@ -7,6 +7,7 @@ import { localTodayIso } from "../utils/dateUtils";
 import { SearchableSelect } from "../components/SearchableSelect";
 import { FeedbackBanner } from "../components/FeedbackBanner";
 import { AddPartyModal } from "../components/AddPartyModal";
+import { IndianDateInput } from "../components/IndianDateInput";
 import {
   Wallet,
   ArrowDownLeft,
@@ -73,6 +74,7 @@ export function PaymentView({
       setCustomRefId("");
     }
   }, [isStaff, paymentType]);
+  const isReceipt = paymentType === "receipt";
   const [partyId, setPartyId] = useState<string>(() => {
     if (initialPartyId) {
       return initialPartyId.toString();
@@ -88,7 +90,9 @@ export function PaymentView({
 
   const [parties, setParties] = useState<Party[]>(initialParties || []);
   const [balances, setBalances] = useState<PartyBalance[]>(initialBalances || []);
-  const [pendingBills, setPendingBills] = useState<PendingBill[]>(initialPendingBills || []);
+  const [pendingBills, setPendingBills] = useState<(PendingBill & { party_name?: string })[]>(initialPendingBills || []);
+  const [billScope, setBillScope] = useState<"all" | "party">("all");
+  const [billSearch, setBillSearch] = useState("");
   const [loadingBills, setLoadingBills] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -144,38 +148,115 @@ export function PaymentView({
     }
   }, [initialPartyId]);
 
-  // Load pending bills when partyId changes
+  // Load pending bills: either for selected party ("party") or across all parties with due ("all")
   useEffect(() => {
-    setMatchedInvoiceNo("");
-    setCustomRefId("");
+    if (partyId && billScope === "party") {
+      const pId = parseInt(partyId);
+      if (isNaN(pId)) return;
 
-    if (!partyId) {
-      setPendingBills(initialPendingBills || []);
+      setLoadingBills(true);
+      invoke<PendingBill[]>("get_pending_bills_cmd", { partyId: pId })
+        .then((bills) => {
+          const pName = parties.find((p) => p.id === pId)?.name;
+          const withParty = (bills || []).map((b) => ({
+            ...b,
+            party_id: b.party_id || pId,
+            party_name: pName,
+          }));
+          setPendingBills(withParty);
+        })
+        .catch((e) => {
+          console.error("get_pending_bills_cmd error:", e);
+          if (!initialPendingBills) setPendingBills([]);
+        })
+        .finally(() => setLoadingBills(false));
       return;
     }
 
-    const pId = parseInt(partyId);
-    if (isNaN(pId)) return;
+    // All Parties scope (or no party selected yet)
+    if (initialPendingBills && initialPendingBills.length > 0) {
+      setPendingBills(initialPendingBills);
+      return;
+    }
+    if (parties.length === 0) {
+      setPendingBills([]);
+      return;
+    }
 
-    setLoadingBills(true);
-    invoke<PendingBill[]>("get_pending_bills_cmd", { partyId: pId })
-      .then((bills) => {
-        const withParty = (bills || []).map((b) => ({
-          ...b,
-          party_id: b.party_id || pId,
-        }));
-        setPendingBills(withParty);
+    // Fetch pending bills for parties with non-zero balance (or first 25 parties)
+    const candidateParties = parties
+      .filter((p) => !isWalkInParty(p))
+      .filter((p) => {
+        const bal = balances.find((b) => b.party_id === p.id);
+        return !bal || bal.net_balance !== 0;
       })
-      .catch((e) => {
-        console.error("get_pending_bills_cmd error:", e);
-        if (!initialPendingBills) {
-          setPendingBills([]);
-        }
+      .slice(0, 30);
+
+    if (candidateParties.length === 0) {
+      setPendingBills([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingBills(true);
+    Promise.all(
+      candidateParties.map((p) =>
+        invoke<PendingBill[]>("get_pending_bills_cmd", { partyId: p.id })
+          .then((bills) =>
+            (bills || []).map((b) => ({
+              ...b,
+              party_id: b.party_id || p.id,
+              party_name: p.name,
+            }))
+          )
+          .catch(() => [] as (PendingBill & { party_name?: string })[])
+      )
+    )
+      .then((results) => {
+        if (cancelled) return;
+        const merged = results.flat().sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+        setPendingBills(merged);
       })
       .finally(() => {
-        setLoadingBills(false);
+        if (!cancelled) setLoadingBills(false);
       });
-  }, [partyId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [partyId, billScope, parties, balances]);
+
+  useEffect(() => {
+    const tId = setTimeout(() => {
+      document.getElementById("payment-party-trigger")?.focus();
+    }, 120);
+    return () => clearTimeout(tId);
+  }, [paymentType]);
+
+  useEffect(() => {
+    const onPaymentKeyDown = (e: KeyboardEvent) => {
+      if (isPartyModalOpen) return;
+      if (e.altKey && (e.key === "r" || e.key === "R")) {
+        e.preventDefault();
+        setPaymentType("receipt");
+        setPartyId("");
+        setMatchedInvoiceNo("");
+        setCustomRefId("");
+      } else if (e.altKey && (e.key === "p" || e.key === "P") && !isStaff) {
+        e.preventDefault();
+        setPaymentType("payment");
+        setPartyId("");
+        setMatchedInvoiceNo("");
+        setCustomRefId("");
+      } else if (e.altKey && (e.key === "b" || e.key === "B")) {
+        e.preventDefault();
+        const firstBill = document.querySelector<HTMLElement>('[data-testid^="pending-bill-row-"]');
+        firstBill?.focus();
+      }
+    };
+    window.addEventListener("keydown", onPaymentKeyDown);
+    return () => window.removeEventListener("keydown", onPaymentKeyDown);
+  }, [isPartyModalOpen, isStaff]);
 
   // Filter out Cash Sale (Walk-in) parties
   const selectableParties = parties.filter((p) => !isWalkInParty(p));
@@ -188,11 +269,19 @@ export function PaymentView({
   // "पैसा मिला": customer's sale bills
   // "पैसा दिया": supplier's purchase bills
   const filteredPendingBills = pendingBills.filter((bill) => {
-    if (paymentType === "receipt") {
-      return bill.bill_type === "sale";
-    } else {
-      return bill.bill_type === "purchase";
+    const typeOk = paymentType === "receipt" ? bill.bill_type === "sale" : bill.bill_type === "purchase";
+    if (!typeOk) return false;
+    if (billScope === "party" && partyId && bill.party_id && bill.party_id.toString() !== partyId) {
+      return false;
     }
+    if (billSearch.trim()) {
+      const q = billSearch.trim().toLowerCase();
+      return (
+        bill.invoice_no.toLowerCase().includes(q) ||
+        (bill.party_name || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
   });
 
   const matchedBill = pendingBills.find((b) => b.invoice_no === matchedInvoiceNo);
@@ -353,24 +442,50 @@ export function PaymentView({
 
   return (
     <div className="h-full max-h-full flex flex-col justify-between overflow-hidden gap-2 text-ink font-body select-none">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-2 px-3.5 bg-surface border border-border border-t-4 border-t-emerald-600 rounded-panel flex-shrink-0 shadow-2xs">
-        <div>
+      {/* Header + Huge Color-Coded Receipt / Payment Mode Switcher */}
+      <div
+        className={`flex flex-col gap-2 p-2.5 px-3.5 bg-surface border border-border border-t-4 ${
+          paymentType === "receipt" ? "border-t-emerald-600" : "border-t-rose-600"
+        } rounded-panel flex-shrink-0 shadow-2xs`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+            <div
+              className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                paymentType === "receipt"
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-rose-100 text-rose-700"
+              }`}
+            >
               <Wallet size={16} strokeWidth={2} />
             </div>
-            <h2 className="text-base sm:text-lg font-bold font-serif tracking-tight text-slate-900">
-              {t.payment.title}
-            </h2>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold font-serif tracking-tight text-slate-900 leading-tight">
+                {t.payment.title}
+              </h2>
+            </div>
           </div>
-          <p className="text-[11px] text-slate-500 font-medium">
-            {t.payment.subtitle}
-          </p>
+
+          <div
+            data-testid="payment-mode-status-banner"
+            className={`px-3 py-1 rounded-full text-xs font-black tracking-wide border ${
+              paymentType === "receipt"
+                ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                : "bg-rose-50 text-rose-800 border-rose-300"
+            }`}
+          >
+            {paymentType === "receipt"
+              ? lang === "hi"
+                ? "🟢 पैसा आ रहा है (RECEIPT • CASH IN)"
+                : "🟢 RECORDING RECEIPT (CASH IN)"
+              : lang === "hi"
+              ? "🔴 पैसा जा रहा है (PAYMENT • CASH OUT)"
+              : "🔴 RECORDING PAYMENT (CASH OUT)"}
+          </div>
         </div>
 
-        {/* Voucher Type Tabs ("पैसा मिला (ग्राहक से)" vs "पैसा दिया (सप्लायर को)") */}
-        <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 text-xs">
+        {/* Full-Width Unmistakable Mode Tabs */}
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             data-testid="payment-tab-receipt"
@@ -380,15 +495,24 @@ export function PaymentView({
               setMatchedInvoiceNo("");
               setCustomRefId("");
             }}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer border-2 ${
               paymentType === "receipt"
-                ? "bg-white text-emerald-700 shadow-2xs border border-emerald-200/60"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-emerald-600 border-emerald-700 text-white shadow-md"
+                : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800"
             }`}
           >
-            <ArrowDownLeft size={14} strokeWidth={2.5} className="text-emerald-600" />
-            <span>{t.payment.receiptTab}</span>
+            <ArrowDownLeft
+              size={17}
+              strokeWidth={2.5}
+              className={paymentType === "receipt" ? "text-emerald-100" : "text-emerald-600"}
+            />
+            <span>
+              {lang === "hi"
+                ? "पैसा मिला — ग्राहक से (RECEIPT)"
+                : "RECEIPT — Money In (Customer)"}
+            </span>
           </button>
+
           {!isStaff ? (
             <button
               type="button"
@@ -399,22 +523,62 @@ export function PaymentView({
                 setMatchedInvoiceNo("");
                 setCustomRefId("");
               }}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer border-2 ${
                 paymentType === "payment"
-                  ? "bg-white text-rose-700 shadow-2xs border border-rose-200/60"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-rose-600 border-rose-700 text-white shadow-md"
+                  : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800"
               }`}
             >
-              <ArrowUpRight size={14} strokeWidth={2.5} className="text-rose-600" />
-              <span>{t.payment.paymentTab}</span>
+              <ArrowUpRight
+                size={17}
+                strokeWidth={2.5}
+                className={paymentType === "payment" ? "text-rose-100" : "text-rose-600"}
+              />
+              <span>
+                {lang === "hi"
+                  ? "पैसा दिया — सप्लायर को (PAYMENT)"
+                  : "PAYMENT — Money Out (Supplier)"}
+              </span>
             </button>
           ) : (
-            <div className="px-2.5 py-1 text-[11px] text-slate-500 font-medium italic">
+            <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 font-medium italic flex items-center justify-center">
               {lang === "hi"
                 ? "🔒 सप्लायर भुगतान केवल व्यवस्थापक दर्ज कर सकते हैं"
                 : "🔒 Supplier payments restricted to Owner"}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Top Eye-Focus Keyboard Shortcut Ribbon */}
+      <div className="bg-slate-900 text-slate-200 px-3 py-1 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[10px] font-medium flex-shrink-0 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>
+            <kbd className="px-1 py-0.5 bg-slate-700 rounded font-mono font-bold text-white">Enter</kbd>{" "}
+            {lang === "hi" ? "आगे बढ़ें" : "Next"}
+          </span>
+          <span>
+            <kbd className="px-1 py-0.5 bg-emerald-800 rounded font-mono font-bold text-white">Alt+R</kbd>{" "}
+            {lang === "hi" ? "पैसा मिला (Receipt)" : "Receipt"}
+          </span>
+          {!isStaff && (
+            <span>
+              <kbd className="px-1 py-0.5 bg-rose-800 rounded font-mono font-bold text-white">Alt+P</kbd>{" "}
+              {lang === "hi" ? "पैसा दिया (Payment)" : "Payment"}
+            </span>
+          )}
+          <span>
+            <kbd className="px-1 py-0.5 bg-slate-700 rounded font-mono font-bold text-white">Alt+B</kbd>{" "}
+            {lang === "hi" ? "बकाया बिल चुनें" : "Pending Bills"}
+          </span>
+          <span>
+            <kbd className="px-1 py-0.5 bg-slate-700 rounded font-mono font-bold text-white">←/→</kbd>{" "}
+            {lang === "hi" ? "भुगतान मोड" : "Pay Mode"}
+          </span>
+        </div>
+        <div>
+          <kbd className="px-1.5 py-0.5 bg-emerald-700 rounded font-mono font-bold text-white">Ctrl+Enter</kbd>{" "}
+          {lang === "hi" ? "सुरक्षित करें" : "Save Entry"}
         </div>
       </div>
 
@@ -447,9 +611,15 @@ export function PaymentView({
                   </div>
                   <div data-testid="payment-party-select">
                     <SearchableSelect
+                      triggerId="payment-party-trigger"
                       options={partyOptions}
                       value={partyId}
                       onChange={handlePartyChange}
+                      onEnterNext={() => {
+                        const amtEl = document.querySelector('[data-testid="payment-amount-input"]') as HTMLInputElement | null;
+                        amtEl?.focus();
+                        amtEl?.select();
+                      }}
                       placeholder={t.payment.partyPlaceholder}
                     />
                   </div>
@@ -459,18 +629,61 @@ export function PaymentView({
                   <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                     {t.payment.dateLabel} *
                   </label>
-                  <input
+                  <IndianDateInput
                     required
-                    type="date"
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-900 bg-white focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                     value={date}
-                    onChange={(e) => setDate(e.target.value)}
+                    onChange={setDate}
+                    onEnterNext={() => {
+                      const amtEl = document.querySelector<HTMLInputElement>('[data-testid="payment-amount-input"]');
+                      amtEl?.focus();
+                      amtEl?.select();
+                    }}
                   />
                 </div>
               </div>
 
-              {/* Row 2: Amount Input & Matched Bill Pending indicator */}
+              {/* Linked Bill / Advance Type Pill Bar */}
               <div className="space-y-1">
+                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  {lang === "hi" ? "2. बिल से जोड़ें या एडवांस" : "2. Linked Bill / Type"}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {matchedBill && (
+                    <button
+                      type="button"
+                      onClick={() => {}}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                        isReceipt
+                          ? "bg-emerald-50 border-emerald-500 text-emerald-800"
+                          : "bg-rose-50 border-rose-500 text-rose-800"
+                      }`}
+                    >
+                      {lang === "hi" ? "बिल से:" : "Against Bill:"} {matchedBill.invoice_no} (
+                      {lang === "hi" ? "बकाया" : "Due"} {formatCurrency(matchedBill.pending_amount)})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMatchedInvoiceNo("");
+                      setCustomRefId("");
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                      !matchedBill
+                        ? "bg-slate-800 border-slate-900 text-white shadow-2xs"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {lang === "hi"
+                      ? "Advance / बिना बिल (खाते में जमा)"
+                      : "Advance / No Bill (खाते में जमा)"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 2: Amount Input, Quick Chips & Partial/Advance Preview */}
+              <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
                   <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                     {t.payment.amountLabel} *
@@ -501,18 +714,119 @@ export function PaymentView({
                         : "border-slate-300 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                     }`}
                     value={amountRupees}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onWheel={(e) => e.currentTarget.blur()}
                     onChange={(e) => setAmountRupees(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.ctrlKey) {
+                        e.preventDefault();
+                        document.querySelector<HTMLButtonElement>(`[data-testid="payment-mode-${paymentMode === "upi_bank" ? "upi" : paymentMode}"]`)?.focus();
+                      }
+                    }}
                   />
                 </div>
+                {matchedBill && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAmountRupees((matchedBill.pending_amount / 100).toFixed(2))}
+                      className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      {lang === "hi" ? "पूरा" : "Full"} {formatCurrency(matchedBill.pending_amount)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAmountRupees((Math.round(matchedBill.pending_amount / 2) / 100).toFixed(2))
+                      }
+                      className="px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      {lang === "hi" ? "आधा" : "Half"}{" "}
+                      {formatCurrency(Math.round(matchedBill.pending_amount / 2))}
+                    </button>
+                    {amountRupees && (
+                      <button
+                        type="button"
+                        onClick={() => setAmountRupees("")}
+                        className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                      >
+                        {lang === "hi" ? "साफ़ करें" : "Clear"}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {isAmountExceeded && maxAllowedPaise !== null && (
-                  <p
-                    className="text-[11px] text-rose-600 font-semibold"
+                  <div
+                    className="flex items-center justify-between gap-2 text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-semibold"
                     data-testid="payment-amount-error"
                   >
-                    {lang === "hi"
-                      ? `रकम बकाया राशि (${formatCurrency(maxAllowedPaise)}) से ज़्यादा नहीं हो सकती`
-                      : `Amount cannot exceed pending bill (${formatCurrency(maxAllowedPaise)})`}
-                  </p>
+                    <span>
+                      {lang === "hi"
+                        ? `रकम बकाया राशि (${formatCurrency(maxAllowedPaise)}) से ज़्यादा नहीं हो सकती`
+                        : `Amount cannot exceed pending bill (${formatCurrency(maxAllowedPaise)})`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMatchedInvoiceNo("");
+                        setCustomRefId("");
+                      }}
+                      className="underline text-rose-800 hover:text-rose-950 font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      {lang === "hi" ? "एडवांस में लें" : "Record as Advance"}
+                    </button>
+                  </div>
+                )}
+
+                {!isAmountExceeded && parsedAmountPaise > 0 && (
+                  <div
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
+                      matchedBill
+                        ? parsedAmountPaise < matchedBill.pending_amount
+                          ? "bg-amber-50/80 border-amber-200 text-amber-900"
+                          : "bg-emerald-50/80 border-emerald-200 text-emerald-900"
+                        : "bg-blue-50/80 border-blue-200 text-blue-900"
+                    }`}
+                  >
+                    {matchedBill ? (
+                      parsedAmountPaise < matchedBill.pending_amount ? (
+                        <span>
+                          {lang === "hi" ? "आधा / आंशिक भुगतान:" : "Half / Partial Payment:"} Bill{" "}
+                          {formatCurrency(matchedBill.pending_amount)} →{" "}
+                          {isReceipt
+                            ? lang === "hi"
+                              ? "मिला"
+                              : "Receiving"
+                            : lang === "hi"
+                            ? "दिया"
+                            : "Paying"}{" "}
+                          <strong>{formatCurrency(parsedAmountPaise)}</strong> →{" "}
+                          {lang === "hi" ? "शेष बकाया:" : "Remaining Due:"}{" "}
+                          <strong>
+                            {formatCurrency(matchedBill.pending_amount - parsedAmountPaise)}
+                          </strong>
+                        </span>
+                      ) : (
+                        <span>
+                          ✓{" "}
+                          {lang === "hi"
+                            ? `पूरा हिसाब: बिल ${matchedBill.invoice_no} पूरी तरह चुकता हो जाएगा`
+                            : `Full Settlement: Bill ${matchedBill.invoice_no} will be marked Paid`}
+                        </span>
+                      )
+                    ) : (
+                      <span>
+                        {lang === "hi"
+                          ? `Advance / खाते में जमा: ${formatCurrency(parsedAmountPaise)} सीधे ${
+                              selectedParty?.name || "पार्टी"
+                            } के खाते में जुड़ेंगे`
+                          : `Advance / On-Account: ${formatCurrency(parsedAmountPaise)} will be credited to ${
+                              selectedParty?.name || "Party"
+                            } Khata`}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -576,13 +890,27 @@ export function PaymentView({
               {/* Payment Mode Selector */}
               <div className="space-y-1">
                 <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                  {t.payment.modeLabel} *
+                  {t.payment.modeLabel} * <span className="text-[10px] font-normal text-slate-400">(←/→, Enter)</span>
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     data-testid="payment-mode-cash"
                     onClick={() => setPaymentMode("cash")}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight") {
+                        e.preventDefault();
+                        setPaymentMode("upi_bank");
+                        document.querySelector<HTMLButtonElement>('[data-testid="payment-mode-upi"]')?.focus();
+                      } else if (e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        setPaymentMode("bank");
+                        document.querySelector<HTMLButtonElement>('[data-testid="payment-mode-bank"]')?.focus();
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        document.getElementById("payment-remark-input")?.focus();
+                      }
+                    }}
                     className={`py-1.5 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       paymentMode === "cash"
                         ? "bg-emerald-50 border-emerald-600 text-emerald-800 ring-1 ring-emerald-600 shadow-2xs"
@@ -600,6 +928,20 @@ export function PaymentView({
                     type="button"
                     data-testid="payment-mode-upi"
                     onClick={() => setPaymentMode("upi_bank")}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight") {
+                        e.preventDefault();
+                        setPaymentMode("bank");
+                        document.querySelector<HTMLButtonElement>('[data-testid="payment-mode-bank"]')?.focus();
+                      } else if (e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        setPaymentMode("cash");
+                        document.querySelector<HTMLButtonElement>('[data-testid="payment-mode-cash"]')?.focus();
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        document.getElementById("payment-remark-input")?.focus();
+                      }
+                    }}
                     className={`py-1.5 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       paymentMode === "upi_bank"
                         ? "bg-emerald-50 border-emerald-600 text-emerald-800 ring-1 ring-emerald-600 shadow-2xs"
@@ -613,6 +955,20 @@ export function PaymentView({
                     type="button"
                     data-testid="payment-mode-bank"
                     onClick={() => setPaymentMode("bank")}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowRight") {
+                        e.preventDefault();
+                        setPaymentMode("cash");
+                        document.querySelector<HTMLButtonElement>('[data-testid="payment-mode-cash"]')?.focus();
+                      } else if (e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        setPaymentMode("upi_bank");
+                        document.querySelector<HTMLButtonElement>('[data-testid="payment-mode-upi"]')?.focus();
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        document.getElementById("payment-remark-input")?.focus();
+                      }
+                    }}
                     className={`py-1.5 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       paymentMode === "bank"
                         ? "bg-emerald-50 border-emerald-600 text-emerald-800 ring-1 ring-emerald-600 shadow-2xs"
@@ -635,11 +991,18 @@ export function PaymentView({
                     {t.payment.remarkLabel}
                   </label>
                   <input
+                    id="payment-remark-input"
                     type="text"
                     placeholder={t.payment.remarkPlaceholder}
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs text-slate-900 bg-white focus:outline-none focus:border-emerald-600"
                     value={remark}
                     onChange={(e) => setRemark(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.ctrlKey) {
+                        e.preventDefault();
+                        document.getElementById("payment-ref-input")?.focus();
+                      }
+                    }}
                   />
                 </div>
 
@@ -648,7 +1011,14 @@ export function PaymentView({
                     {t.payment.refIdLabel}
                   </label>
                   <input
+                    id="payment-ref-input"
                     type="text"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.ctrlKey) {
+                        e.preventDefault();
+                        document.querySelector<HTMLButtonElement>('[data-testid="payment-submit-btn"]')?.focus();
+                      }
+                    }}
                     placeholder={
                       matchedInvoiceNo
                         ? `${matchedInvoiceNo} (${lang === "hi" ? "बकाया बिल" : "Matched Bill"})`
@@ -715,21 +1085,62 @@ export function PaymentView({
             </div>
           </div>
 
-          {/* Right Column: Pending Bills Selection Table */}
+          {/* Right Column: Pending Bills Selection List (Always Visible) */}
           <div
             data-scroll="true"
             className="col-span-12 lg:col-span-6 h-full flex flex-col bg-white border border-slate-200 rounded-panel p-3 min-h-0 overflow-hidden shadow-2xs"
             data-testid="pending-bills-section"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 flex-shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 flex-shrink-0">
               <div>
                 <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  {t.payment.pendingBillSection}
+                  {lang === "hi"
+                    ? "बकाया क्रेडिट बिल (Unpaid / Partial)"
+                    : "Pending Credit Bills (Unpaid / Partial)"}
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  {t.payment.pendingBillHelp}
+                  {lang === "hi"
+                    ? "किसी भी बिल पर क्लिक करें — पार्टी और बकाया अपने आप भर जाएगा"
+                    : "Click any bill to auto-select party & fill due amount"}
                 </p>
               </div>
+              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setBillScope("all")}
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                    billScope === "all"
+                      ? "bg-slate-900 text-white shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {lang === "hi" ? "सभी पार्टियाँ" : "All Parties"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!partyId}
+                  onClick={() => setBillScope("party")}
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                    billScope === "party"
+                      ? "bg-slate-900 text-white shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {lang === "hi" ? "चुनी हुई पार्टी" : "Selected Party"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 mt-2 flex-shrink-0">
+              <input
+                type="text"
+                value={billSearch}
+                onChange={(e) => setBillSearch(e.target.value)}
+                placeholder={
+                  lang === "hi" ? "पार्टी या बिल नं. खोजें..." : "Search party or bill no..."
+                }
+                className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50/60 focus:bg-white focus:outline-none focus:border-emerald-600"
+              />
               {matchedInvoiceNo && (
                 <button
                   type="button"
@@ -738,26 +1149,30 @@ export function PaymentView({
                     setMatchedInvoiceNo("");
                     setCustomRefId("");
                   }}
-                  className="text-xs text-rose-600 hover:text-rose-800 flex items-center gap-1 font-bold cursor-pointer"
+                  className="text-xs text-rose-600 hover:text-rose-800 flex items-center gap-1 font-bold cursor-pointer whitespace-nowrap"
                 >
                   <X size={13} />
-                  <span>{lang === "hi" ? "चुनाव हटाओ" : "Clear selection"}</span>
+                  <span>{lang === "hi" ? "चुनाव हटाओ" : "Clear"}</span>
                 </button>
               )}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto mt-2" data-scroll="true">
-              {!partyId ? (
+            <div className="flex-1 min-h-0 overflow-y-auto mt-2 space-y-1.5" data-scroll="true">
+              {loadingBills ? (
+                <div className="h-full flex items-center justify-center py-6 text-center text-xs text-slate-400">
+                  {t.common.loading}
+                </div>
+              ) : !partyId && filteredPendingBills.length === 0 ? (
                 <div
                   data-testid="pending-bills-no-party"
                   className="h-full flex flex-col items-center justify-center p-6 bg-slate-50/60 rounded-xl text-xs text-slate-400 text-center border border-dashed border-slate-200 font-medium"
                 >
                   <Wallet size={24} className="mb-1.5 opacity-40 text-slate-500" />
-                  <span>{lang === "hi" ? "पार्टी चुनते ही उसके बकाया बिल यहाँ दिखेंगे" : "Select a party to see pending credit bills"}</span>
-                </div>
-              ) : loadingBills ? (
-                <div className="h-full flex items-center justify-center py-6 text-center text-xs text-slate-400">
-                  {t.common.loading}
+                  <span>
+                    {lang === "hi"
+                      ? "कोई बकाया क्रेडिट बिल नहीं मिला — पार्टी चुनकर सीधे एडवांस दर्ज करें"
+                      : "No pending credit bills found — select a party to record advance"}
+                  </span>
                 </div>
               ) : filteredPendingBills.length === 0 ? (
                 <div
@@ -767,68 +1182,114 @@ export function PaymentView({
                   <CheckCircle2 size={24} className="mb-1.5 text-emerald-600 opacity-60" />
                   <span className="font-bold text-slate-700">{t.payment.noPendingBills}</span>
                   <span className="text-[11px] text-slate-400 mt-0.5">
-                    {lang === "hi" ? "(सीधे खाते में जमा/भुगतान दर्ज हो जाएगा)" : "(Payment will be recorded directly on account)"}
+                    {lang === "hi"
+                      ? "(सीधे खाते में एडवांस/भुगतान दर्ज हो जाएगा)"
+                      : "(Payment will be recorded as Advance / On-Account)"}
                   </span>
                 </div>
               ) : (
-                <div className="border border-slate-200 rounded-lg overflow-hidden">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 sticky top-0 z-10">
-                      <tr>
-                        <th className="py-2 px-2.5 text-center w-8">{lang === "hi" ? "चुनें" : "Pick"}</th>
-                        <th className="py-2 px-2.5 font-mono">{lang === "hi" ? "बिल नं." : "Bill No"}</th>
-                        <th className="py-2 px-2">{t.common.date}</th>
-                        <th className="py-2 px-2 text-right">{t.common.total}</th>
-                        <th className="py-2 px-2 text-right">{lang === "hi" ? "जमा" : "Paid"}</th>
-                        <th className="py-2 px-2.5 text-right text-rose-700 font-bold">
-                          {lang === "hi" ? "बकाया" : "Pending"}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredPendingBills.map((bill) => {
-                        const isSelected = matchedInvoiceNo === bill.invoice_no;
-                        return (
-                          <tr
-                            key={bill.invoice_no}
-                            data-testid={`pending-bill-row-${bill.invoice_no}`}
-                            onClick={() => handleSelectPendingBill(bill)}
-                            className={`cursor-pointer transition-colors ${
-                              isSelected
-                                ? "bg-emerald-50/80 font-bold text-slate-900"
-                                : "hover:bg-slate-50 text-slate-700"
-                            }`}
-                          >
-                            <td className="py-2 px-2.5 text-center">
-                              <input
-                                type="radio"
-                                name="matchedBill"
-                                checked={isSelected}
-                                onChange={() => handleSelectPendingBill(bill)}
-                                className="text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                              />
-                            </td>
-                            <td className="py-2 px-2.5 font-mono font-bold text-slate-900">
-                              {bill.invoice_no}
-                            </td>
-                            <td className="py-2 px-2 font-mono text-slate-600 text-[11px]">
-                              {formatDate(bill.date)}
-                            </td>
-                            <td className="py-2 px-2 text-right font-mono text-slate-700">
+                filteredPendingBills.map((bill) => {
+                  const isSelected = matchedInvoiceNo === bill.invoice_no;
+                  const isPartial = bill.paid_amount > 0;
+                  return (
+                    <div
+                      key={`${bill.party_id || ""}-${bill.invoice_no}`}
+                      tabIndex={0}
+                      data-testid={`pending-bill-row-${bill.invoice_no}`}
+                      onClick={() => handleSelectPendingBill(bill)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleSelectPendingBill(bill);
+                          setTimeout(() => {
+                            const amtEl = document.querySelector<HTMLInputElement>('[data-testid="payment-amount-input"]');
+                            amtEl?.focus();
+                            amtEl?.select();
+                          }, 60);
+                        } else if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
+                        } else if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+                        }
+                      }}
+                      className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-emerald-600 ${
+                        isSelected
+                          ? isReceipt
+                            ? "bg-emerald-50/90 border-emerald-500 shadow-xs"
+                            : "bg-rose-50/90 border-rose-500 shadow-xs"
+                          : "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {bill.party_name && (
+                            <span className="text-xs font-bold text-slate-900 truncate">
+                              {bill.party_name}
+                            </span>
+                          )}
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
+                            {bill.invoice_no}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {formatDate(bill.date)}
+                          </span>
+                          {isPartial && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                              Partial
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 mt-1 text-[11px]">
+                          <span className="text-slate-500">
+                            {lang === "hi" ? "कुल:" : "Total:"}{" "}
+                            <span className="font-mono text-slate-700">
                               {formatCurrency(bill.total_amount)}
-                            </td>
-                            <td className="py-2 px-2 text-right font-mono text-emerald-700">
-                              {formatCurrency(bill.paid_amount)}
-                            </td>
-                            <td className="py-2 px-2.5 text-right font-mono text-rose-700 font-extrabold">
-                              {formatCurrency(bill.pending_amount)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                            </span>
+                          </span>
+                          {isPartial && (
+                            <span className="text-emerald-700 font-medium">
+                              {lang === "hi" ? "जमा:" : "Paid:"}{" "}
+                              <span className="font-mono">{formatCurrency(bill.paid_amount)}</span>
+                            </span>
+                          )}
+                          <span className="text-rose-700 font-extrabold">
+                            {lang === "hi" ? "बकाया:" : "Due:"}{" "}
+                            <span className="font-mono">{formatCurrency(bill.pending_amount)}</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectPendingBill(bill);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                          isSelected
+                            ? isReceipt
+                              ? "bg-emerald-600 text-white"
+                              : "bg-rose-600 text-white"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {isSelected
+                          ? lang === "hi"
+                            ? "चुना गया ✓"
+                            : "Selected ✓"
+                          : isReceipt
+                          ? lang === "hi"
+                            ? "लें →"
+                            : "Receive →"
+                          : lang === "hi"
+                          ? "दें →"
+                          : "Pay →"}
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>

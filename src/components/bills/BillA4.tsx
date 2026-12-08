@@ -22,12 +22,17 @@ export const BillA4: React.FC<BillA4Props> = ({
     invoice.billType === "CASH MEMO";
   const isBillOfSupply = !isWithoutTax && invoice.billType === "BILL OF SUPPLY";
   const lang = customization?.language || "both";
-  const cols = customization?.visibleColumns || {
+  const hasLineDiscount = lines.some((l) => (l.discount || 0) > 0);
+  const baseCols = customization?.visibleColumns || {
     hsn: true,
     unit: true,
     discount: true,
     gstRate: true,
     taxable: true,
+  };
+  const cols = {
+    ...baseCols,
+    discount: baseCols.discount && hasLineDiscount,
   };
 
   const isBilingual = lang === "both";

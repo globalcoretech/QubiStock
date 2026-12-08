@@ -17,6 +17,17 @@ export interface QuickGoToItem {
 
 export const QUICK_GOTO_ITEMS: QuickGoToItem[] = [
   {
+    view: "DayBook",
+    category: "report",
+    titleHi: "दैनिक बही (Day Book • तुरंत सुधार)",
+    titleEn: "Day Book (All Transactions)",
+    descHi: "आज के सारे बिक्री, खरीद, पेमेंट देखें व 1 क्लिक में सुधारें",
+    descEn: "All daily sales, purchases & payments with 1-click Alter",
+    keywords: "daybook day book daily alter print whatsapp आज हिसाब दैनिक बही",
+    badge: "Report",
+    icon: <BookOpen size={20} className="text-cyan-700" />,
+  },
+  {
     view: "Stock",
     category: "report",
     titleHi: "वर्तमान स्टॉक (Stock Summary)",
