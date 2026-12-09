@@ -530,7 +530,15 @@ export function setupDemoMocks() {
         return mockSettings;
 
       case "get_next_bill_number_cmd": {
-        const pfx = payload.prefix || (payload.billType === "purchase" ? "PUR" : "KK");
+        const prefixMap: Record<string, string> = {
+          purchase: "PUR",
+          credit_note: "CN",
+          debit_note: "DN",
+          writeoff: "EXP",
+          expiry_writeoff: "EXP",
+          sale: "KK",
+        };
+        const pfx = payload.prefix || prefixMap[payload.billType] || "KK";
         const nextIdx = store.recentEntries.length + 1;
         const fy = payload.date ? payload.date.slice(2, 4) + "-" + (parseInt(payload.date.slice(2, 4)) + 1) : "26-27";
         return `${pfx}/${fy}/${String(nextIdx).padStart(4, "0")}`;
@@ -755,6 +763,64 @@ export function setupDemoMocks() {
 
       case "acknowledge_exit_request_cmd":
         return null;
+
+      case "get_item_batches_cmd": {
+        const item = store.items.find((i: any) => i.id === payload.itemId) || store.items[0];
+        const today = (payload.asOfDate || new Date().toISOString().slice(0, 10)).trim();
+        return [
+          {
+            item_id: payload.itemId,
+            item_name: item?.name || "Item",
+            base_unit: item?.base_unit || "kg",
+            godown_id: payload.godownId || 1,
+            batch_no: "B-DEMO-01",
+            expiry: "2027-06-30",
+            qty_base: 50_000,
+            cost_per_base_unit: 25_000,
+            is_expired: "2027-06-30" < today,
+          },
+        ];
+      }
+
+      case "get_expired_batches_cmd": {
+        const today = (payload.asOfDate || new Date().toISOString().slice(0, 10)).trim();
+        const item = store.items[0];
+        if (!item) return [];
+        return [
+          {
+            item_id: item.id,
+            item_name: item.name,
+            base_unit: item.base_unit,
+            godown_id: payload.godownId || 1,
+            batch_no: "B-EXP-01",
+            expiry: "2025-12-31",
+            qty_base: 10_000,
+            cost_per_base_unit: 20_000,
+            is_expired: "2025-12-31" < today,
+          },
+        ];
+      }
+
+      case "save_credit_note_cmd": {
+        const no = payload.payload?.invoice_no || `CN/26-27/${String(store.recentEntries.length + 1).padStart(4, "0")}`;
+        return no;
+      }
+
+      case "save_debit_note_cmd": {
+        const no = payload.payload?.invoice_no || `DN/26-27/${String(store.recentEntries.length + 1).padStart(4, "0")}`;
+        return no;
+      }
+
+      case "save_expiry_writeoff_cmd": {
+        const no = payload.payload?.writeoff_no || `EXP/26-27/${String(store.recentEntries.length + 1).padStart(4, "0")}`;
+        return no;
+      }
+
+      case "get_daybook_pos_vouchers_cmd":
+        return [];
+
+      case "get_expiry_writeoff_report_cmd":
+        return [];
 
       default:
         console.warn(`[mockInvoke] Unhandled command: ${cmd}`, payload);

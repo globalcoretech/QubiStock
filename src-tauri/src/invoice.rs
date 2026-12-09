@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 use rusqlite::{Connection, Result, params, OptionalExtension};
-use crate::inventory::{add_stock_ledger_entry, calculate_weighted_average_cost};
+use crate::inventory::{
+    add_stock_ledger_entry, calculate_weighted_average_cost, get_batch_available_stock,
+    get_batch_expiry, get_qty_in_base_unit, upsert_batch,
+};
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct InvoiceLine {
     #[serde(alias = "itemId")]
     pub item_id: i64,
@@ -13,6 +16,10 @@ pub struct InvoiceLine {
     pub cgst: i64,     // paise
     pub sgst: i64,     // paise
     pub igst: i64,     // paise
+    #[serde(alias = "batchNo", default)]
+    pub batch_no: Option<String>,
+    #[serde(default)]
+    pub expiry: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -210,12 +217,45 @@ pub fn save_invoice(conn: &mut Connection, payload: InvoicePayload) -> Result<()
             |row| Ok((row.get(0)?, row.get(1)?))
         ).unwrap_or((None, None));
 
+        let clean_batch = line
+            .batch_no
+            .as_deref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+        let clean_expiry = line
+            .expiry
+            .as_deref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+
         if is_sale {
-            // Check stock logic
+            // Check total godown stock
             let mut stmt = tx.prepare("SELECT COALESCE(SUM(qty_base), 0) FROM stock_ledger WHERE item_id = ?1 AND godown_id = ?2")?;
             let current_stock: i64 = stmt.query_row(params![line.item_id, payload.godown_id], |row| row.get(0))?;
             if current_stock < qty_base {
                 return Err(rusqlite::Error::InvalidParameterName("Stock kam hai!".to_string()));
+            }
+
+            let mut effective_expiry = clean_expiry.map(|s| s.to_string());
+            if let Some(batch_no) = clean_batch {
+                let batch_stock = get_batch_available_stock(&tx, line.item_id, payload.godown_id, batch_no)?;
+                if batch_stock < qty_base {
+                    return Err(rusqlite::Error::InvalidParameterName(format!(
+                        "Insufficient stock for batch '{}' / बैच '{}' का स्टॉक कम है",
+                        batch_no, batch_no
+                    )));
+                }
+                if effective_expiry.is_none() {
+                    effective_expiry = get_batch_expiry(&tx, line.item_id, batch_no)?;
+                }
+                if let Some(ref exp) = effective_expiry {
+                    if !exp.trim().is_empty() && exp.trim() < payload.date.trim() {
+                        return Err(rusqlite::Error::InvalidParameterName(format!(
+                            "Cannot sell expired batch '{}' (expiry: {}, sale date: {}) / एक्सपायर बैच '{}' नहीं बेचा जा सकता",
+                            batch_no, exp, payload.date, batch_no
+                        )));
+                    }
+                }
             }
 
             // Snapshot Weighted Average Cost at the time of sale
@@ -223,14 +263,23 @@ pub fn save_invoice(conn: &mut Connection, payload: InvoicePayload) -> Result<()
             let cost_paise = (qty_base * wac) / 1000;
 
             tx.execute(
-                "INSERT INTO sale_lines (invoice_no, item_id, qty, unit, rate, taxable, cgst, sgst, igst, cost_paise, hsn, gst_rate) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![payload.invoice_no.trim(), line.item_id, line.qty, line.unit, line.rate, line.taxable, line.cgst, line.sgst, line.igst, cost_paise, item_hsn, item_gst_rate]
+                "INSERT INTO sale_lines (invoice_no, item_id, qty, unit, rate, taxable, cgst, sgst, igst, cost_paise, hsn, gst_rate, batch_no, expiry) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![payload.invoice_no.trim(), line.item_id, line.qty, line.unit, line.rate, line.taxable, line.cgst, line.sgst, line.igst, cost_paise, item_hsn, item_gst_rate, clean_batch, effective_expiry.as_deref()]
             )?;
         } else {
             tx.execute(
-                "INSERT INTO purchase_lines (invoice_no, item_id, qty, unit, rate, taxable, cgst, sgst, igst, hsn, gst_rate) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![payload.invoice_no.trim(), line.item_id, line.qty, line.unit, line.rate, line.taxable, line.cgst, line.sgst, line.igst, item_hsn, item_gst_rate]
+                "INSERT INTO purchase_lines (invoice_no, item_id, qty, unit, rate, taxable, cgst, sgst, igst, hsn, gst_rate, batch_no, expiry) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![payload.invoice_no.trim(), line.item_id, line.qty, line.unit, line.rate, line.taxable, line.cgst, line.sgst, line.igst, item_hsn, item_gst_rate, clean_batch, clean_expiry]
             )?;
+
+            if let Some(batch_no) = clean_batch {
+                let cost_per_base_unit = if qty_base > 0 {
+                    (line.taxable * 1000) / qty_base
+                } else {
+                    0
+                };
+                upsert_batch(&tx, line.item_id, batch_no, clean_expiry, cost_per_base_unit)?;
+            }
         }
 
         let signed_qty = if is_sale { -qty_base } else { qty_base };
@@ -246,7 +295,7 @@ pub fn save_invoice(conn: &mut Connection, payload: InvoicePayload) -> Result<()
             Some(payload.invoice_no.trim()),
             None,
             Some(payload.party_id),
-            None
+            clean_batch
         )?;
     }
 
@@ -303,4 +352,367 @@ pub fn get_last_invoice_print_mode(conn: &Connection, invoice_no: &str) -> std::
     ).optional().map_err(|e| e.to_string())?;
 
     Ok(mode.unwrap_or_else(|| "WITH_GST".to_string()))
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct NotePayload {
+    #[serde(alias = "invoiceNo", default)]
+    pub invoice_no: Option<String>,
+    pub date: String,
+    #[serde(alias = "partyId")]
+    pub party_id: i64,
+    #[serde(alias = "godownId")]
+    pub godown_id: i64,
+    #[serde(alias = "originalInvoiceNo", default)]
+    pub original_invoice_no: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(alias = "shopState", default)]
+    pub shop_state: Option<String>,
+    pub lines: Vec<InvoiceLine>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct ExpiryWriteOffPayload {
+    #[serde(alias = "writeoffNo", default)]
+    pub writeoff_no: Option<String>,
+    pub date: String,
+    #[serde(alias = "godownId")]
+    pub godown_id: i64,
+    #[serde(alias = "itemId")]
+    pub item_id: i64,
+    #[serde(alias = "batchNo", default)]
+    pub batch_no: Option<String>,
+    #[serde(default)]
+    pub expiry: Option<String>,
+    pub qty: i64, // positive milli-units
+    pub unit: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+fn save_note_inner(
+    conn: &mut Connection,
+    is_credit_note: bool,
+    payload: NotePayload,
+    user_name: Option<&str>,
+) -> std::result::Result<String, String> {
+    crate::audit::check_period_lock(conn, &payload.date)?;
+    if payload.lines.is_empty() {
+        return Err("At least one line item is required / कम से कम एक आइटम आवश्यक है".to_string());
+    }
+
+    let (bill_type, default_prefix, header_table, lines_table, ledger_type, entity_type) = if is_credit_note {
+        ("credit_note", "CN", "credit_notes", "credit_note_lines", "credit_note", "credit_note")
+    } else {
+        ("debit_note", "DN", "debit_notes", "debit_note_lines", "debit_note", "debit_note")
+    };
+
+    let inv_no = match payload.invoice_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(no) => no.to_string(),
+        None => crate::commands::get_next_bill_number_inner(conn, bill_type, &payload.date, Some(default_prefix))?,
+    };
+
+    let exists: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM {} WHERE LOWER(invoice_no) = LOWER(?1)", header_table),
+            params![inv_no],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if exists > 0 {
+        return Err(format!("Note number '{}' already exists", inv_no));
+    }
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+    let (party_category, party_gstin): (String, Option<String>) = tx
+        .query_row(
+            "SELECT category, gstin FROM parties WHERE id = ?1",
+            params![payload.party_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or_else(|_| ("unregistered".to_string(), None));
+
+    let is_composition_supplier = !is_credit_note && party_category == "composition";
+    let is_interstate = payload
+        .shop_state
+        .as_deref()
+        .zip(party_gstin.as_deref())
+        .map(|(shop, gstin)| {
+            let s = shop.trim();
+            let g = gstin.trim();
+            g.len() >= 2 && &g[0..2] != s
+        })
+        .unwrap_or(false);
+
+    let mut grand_total_paise = 0i64;
+    let mut processed_lines = Vec::with_capacity(payload.lines.len());
+    for mut line in payload.lines {
+        if is_composition_supplier {
+            line.cgst = 0;
+            line.sgst = 0;
+            line.igst = 0;
+        } else if payload.shop_state.is_some() {
+            let total_tax = line.cgst + line.sgst + line.igst;
+            if total_tax > 0 {
+                if is_interstate {
+                    line.cgst = 0;
+                    line.sgst = 0;
+                    line.igst = total_tax;
+                } else {
+                    let half = total_tax / 2;
+                    line.cgst = half;
+                    line.sgst = total_tax - half;
+                    line.igst = 0;
+                }
+            }
+        }
+        grand_total_paise += line.taxable + line.cgst + line.sgst + line.igst;
+        processed_lines.push(line);
+    }
+
+    let now = chrono::Local::now().to_rfc3339();
+    let clean_orig = payload.original_invoice_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+    let clean_reason = payload.reason.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+
+    tx.execute(
+        &format!(
+            "INSERT INTO {} (invoice_no, date, party_id, original_invoice_no, reason, total_amount, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', ?7)",
+            header_table
+        ),
+        params![inv_no, payload.date, payload.party_id, clean_orig, clean_reason, grand_total_paise, now],
+    )
+    .map_err(|e| e.to_string())?;
+
+    for line in processed_lines {
+        let qty_base = get_qty_in_base_unit(&tx, line.item_id, line.qty, &line.unit)
+            .map_err(|e| e.to_string())?;
+        if qty_base <= 0 {
+            return Err("Quantity must be greater than zero".to_string());
+        }
+
+        let clean_batch = line.batch_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+        let mut effective_expiry = line.expiry.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| s.to_string());
+        if effective_expiry.is_none() {
+            if let Some(batch_no) = clean_batch {
+                effective_expiry = get_batch_expiry(&tx, line.item_id, batch_no).map_err(|e| e.to_string())?;
+            }
+        }
+
+        // Debit note reduces stock (purchase return) — expired batches are allowed, but stock must be available.
+        if !is_credit_note {
+            let current_stock: i64 = tx
+                .query_row(
+                    "SELECT COALESCE(SUM(qty_base), 0) FROM stock_ledger WHERE item_id = ?1 AND godown_id = ?2",
+                    params![line.item_id, payload.godown_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if current_stock < qty_base {
+                return Err("Insufficient stock for debit note return / डेबिट नोट वापसी के लिए स्टॉक कम है".to_string());
+            }
+            if let Some(batch_no) = clean_batch {
+                let batch_stock = get_batch_available_stock(&tx, line.item_id, payload.godown_id, batch_no)
+                    .map_err(|e| e.to_string())?;
+                if batch_stock < qty_base {
+                    return Err(format!("Insufficient stock for batch '{}'", batch_no));
+                }
+            }
+        }
+
+        let (item_hsn, item_gst_rate): (Option<String>, Option<i64>) = tx
+            .query_row(
+                "SELECT hsn, gst_rate FROM items WHERE id = ?1",
+                params![line.item_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((None, None));
+
+        tx.execute(
+            &format!(
+                "INSERT INTO {} (invoice_no, item_id, qty, unit, rate, taxable, cgst, sgst, igst, hsn, gst_rate, batch_no, expiry)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                lines_table
+            ),
+            params![
+                inv_no, line.item_id, line.qty, line.unit, line.rate, line.taxable,
+                line.cgst, line.sgst, line.igst, item_hsn, item_gst_rate, clean_batch, effective_expiry.as_deref()
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        // Credit Note (sale return) adds stock (+qty_base); Debit Note (purchase return) deducts stock (-qty_base).
+        let signed_qty = if is_credit_note { qty_base } else { -qty_base };
+        add_stock_ledger_entry(
+            &tx,
+            &payload.date,
+            line.item_id,
+            payload.godown_id,
+            signed_qty,
+            ledger_type,
+            Some(&inv_no),
+            None,
+            Some(payload.party_id),
+            clean_batch,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    // Party Ledger: Credit Note reduces customer receivable (credit = grand_total); Debit Note reduces supplier payable (debit = grand_total).
+    let (debit, credit, default_remark) = if is_credit_note {
+        (0, grand_total_paise, "Credit Note (Sale Return)")
+    } else {
+        (grand_total_paise, 0, "Debit Note (Purchase Return)")
+    };
+    tx.execute(
+        "INSERT INTO party_ledger (date, party_id, type, ref_id, debit, credit, payment_mode, remark)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'adjustment', ?7)",
+        params![payload.date, payload.party_id, ledger_type, inv_no, debit, credit, clean_reason.unwrap_or(default_remark)],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let after_json = serde_json::json!({
+        "invoice_no": inv_no,
+        "party_id": payload.party_id,
+        "original_invoice_no": clean_orig,
+        "total_amount": grand_total_paise,
+    })
+    .to_string();
+    crate::audit::write_audit(
+        &tx,
+        entity_type,
+        &inv_no,
+        "create",
+        None,
+        Some(&after_json),
+        clean_reason,
+        user_name,
+    )?;
+
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(inv_no)
+}
+
+pub fn save_credit_note_inner(
+    conn: &mut Connection,
+    payload: NotePayload,
+    user_name: Option<&str>,
+) -> std::result::Result<String, String> {
+    save_note_inner(conn, true, payload, user_name)
+}
+
+pub fn save_debit_note_inner(
+    conn: &mut Connection,
+    payload: NotePayload,
+    user_name: Option<&str>,
+) -> std::result::Result<String, String> {
+    save_note_inner(conn, false, payload, user_name)
+}
+
+pub fn save_expiry_writeoff_inner(
+    conn: &mut Connection,
+    payload: ExpiryWriteOffPayload,
+    user_name: Option<&str>,
+) -> std::result::Result<String, String> {
+    crate::audit::check_period_lock(conn, &payload.date)?;
+    if payload.qty <= 0 {
+        return Err("Write-off quantity must be greater than zero".to_string());
+    }
+
+    let wo_no = match payload.writeoff_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(no) => no.to_string(),
+        None => crate::commands::get_next_bill_number_inner(conn, "writeoff", &payload.date, Some("EXP"))?,
+    };
+
+    let exists: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM stock_writeoffs WHERE LOWER(writeoff_no) = LOWER(?1)",
+            params![wo_no],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if exists > 0 {
+        return Err(format!("Write-off number '{}' already exists", wo_no));
+    }
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let qty_base = get_qty_in_base_unit(&tx, payload.item_id, payload.qty, &payload.unit)
+        .map_err(|e| e.to_string())?;
+
+    let current_stock: i64 = tx
+        .query_row(
+            "SELECT COALESCE(SUM(qty_base), 0) FROM stock_ledger WHERE item_id = ?1 AND godown_id = ?2",
+            params![payload.item_id, payload.godown_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if current_stock < qty_base {
+        return Err("Insufficient stock for write-off / राइट-ऑफ के लिए स्टॉक कम है".to_string());
+    }
+
+    let clean_batch = payload.batch_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+    let mut effective_expiry = payload.expiry.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    if let Some(batch_no) = clean_batch {
+        let batch_stock = get_batch_available_stock(&tx, payload.item_id, payload.godown_id, batch_no)
+            .map_err(|e| e.to_string())?;
+        if batch_stock < qty_base {
+            return Err(format!("Insufficient stock for batch '{}'", batch_no));
+        }
+        if effective_expiry.is_none() {
+            effective_expiry = get_batch_expiry(&tx, payload.item_id, batch_no).map_err(|e| e.to_string())?;
+        }
+    }
+
+    let now = chrono::Local::now().to_rfc3339();
+    let clean_reason = payload.reason.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+
+    tx.execute(
+        "INSERT INTO stock_writeoffs (writeoff_no, date, godown_id, item_id, batch_no, expiry, qty, unit, reason, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', ?10)",
+        params![
+            wo_no, payload.date, payload.godown_id, payload.item_id, clean_batch,
+            effective_expiry.as_deref(), payload.qty, payload.unit, clean_reason, now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    add_stock_ledger_entry(
+        &tx,
+        &payload.date,
+        payload.item_id,
+        payload.godown_id,
+        -qty_base,
+        "writeoff",
+        Some(&wo_no),
+        None,
+        None,
+        clean_batch,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let after_json = serde_json::json!({
+        "writeoff_no": wo_no,
+        "item_id": payload.item_id,
+        "godown_id": payload.godown_id,
+        "batch_no": clean_batch,
+        "expiry": effective_expiry,
+        "qty": payload.qty,
+        "unit": payload.unit,
+    })
+    .to_string();
+    crate::audit::write_audit(
+        &tx,
+        "stock_writeoff",
+        &wo_no,
+        "create",
+        None,
+        Some(&after_json),
+        clean_reason.or(Some("Expiry / damage write-off")),
+        user_name,
+    )?;
+
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(wo_no)
 }

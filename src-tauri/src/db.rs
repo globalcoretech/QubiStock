@@ -87,6 +87,8 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             igst INTEGER, -- paise
             hsn TEXT,
             gst_rate INTEGER,
+            batch_no TEXT,
+            expiry TEXT,
             FOREIGN KEY(invoice_no) REFERENCES purchases(invoice_no),
             FOREIGN KEY(item_id) REFERENCES items(id)
         );
@@ -117,6 +119,8 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             cost_paise INTEGER NOT NULL DEFAULT 0, -- snapshotted cost at sale time
             hsn TEXT,
             gst_rate INTEGER,
+            batch_no TEXT,
+            expiry TEXT,
             FOREIGN KEY(invoice_no) REFERENCES sales(invoice_no),
             FOREIGN KEY(item_id) REFERENCES items(id)
         );
@@ -169,6 +173,85 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             batch_no TEXT NOT NULL,
             expiry TEXT,
             cost_per_base_unit INTEGER NOT NULL, -- paise
+            FOREIGN KEY(item_id) REFERENCES items(id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_batches_item_batch ON batches(item_id, batch_no);
+
+        CREATE TABLE IF NOT EXISTS credit_notes (
+            invoice_no TEXT PRIMARY KEY,
+            date TEXT NOT NULL,
+            party_id INTEGER NOT NULL,
+            original_invoice_no TEXT,
+            reason TEXT,
+            total_amount INTEGER NOT NULL DEFAULT 0, -- paise
+            status TEXT NOT NULL DEFAULT 'active', -- 'active', 'cancelled'
+            created_at TEXT,
+            FOREIGN KEY(party_id) REFERENCES parties(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS credit_note_lines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_no TEXT NOT NULL,
+            item_id INTEGER NOT NULL,
+            qty INTEGER NOT NULL, -- milli-units
+            unit TEXT NOT NULL,
+            rate INTEGER NOT NULL, -- paise
+            taxable INTEGER NOT NULL, -- paise
+            cgst INTEGER NOT NULL DEFAULT 0, -- paise
+            sgst INTEGER NOT NULL DEFAULT 0, -- paise
+            igst INTEGER NOT NULL DEFAULT 0, -- paise
+            hsn TEXT,
+            gst_rate INTEGER,
+            batch_no TEXT,
+            expiry TEXT,
+            FOREIGN KEY(invoice_no) REFERENCES credit_notes(invoice_no),
+            FOREIGN KEY(item_id) REFERENCES items(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS debit_notes (
+            invoice_no TEXT PRIMARY KEY,
+            date TEXT NOT NULL,
+            party_id INTEGER NOT NULL,
+            original_invoice_no TEXT,
+            reason TEXT,
+            total_amount INTEGER NOT NULL DEFAULT 0, -- paise
+            status TEXT NOT NULL DEFAULT 'active', -- 'active', 'cancelled'
+            created_at TEXT,
+            FOREIGN KEY(party_id) REFERENCES parties(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS debit_note_lines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_no TEXT NOT NULL,
+            item_id INTEGER NOT NULL,
+            qty INTEGER NOT NULL, -- milli-units
+            unit TEXT NOT NULL,
+            rate INTEGER NOT NULL, -- paise
+            taxable INTEGER NOT NULL, -- paise
+            cgst INTEGER NOT NULL DEFAULT 0, -- paise
+            sgst INTEGER NOT NULL DEFAULT 0, -- paise
+            igst INTEGER NOT NULL DEFAULT 0, -- paise
+            hsn TEXT,
+            gst_rate INTEGER,
+            batch_no TEXT,
+            expiry TEXT,
+            FOREIGN KEY(invoice_no) REFERENCES debit_notes(invoice_no),
+            FOREIGN KEY(item_id) REFERENCES items(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS stock_writeoffs (
+            writeoff_no TEXT PRIMARY KEY,
+            date TEXT NOT NULL,
+            godown_id INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
+            batch_no TEXT,
+            expiry TEXT,
+            qty INTEGER NOT NULL, -- milli-units
+            unit TEXT NOT NULL,
+            reason TEXT,
+            status TEXT NOT NULL DEFAULT 'active', -- 'active', 'cancelled'
+            created_at TEXT,
+            FOREIGN KEY(godown_id) REFERENCES godowns(id),
             FOREIGN KEY(item_id) REFERENCES items(id)
         );
 
@@ -311,8 +394,12 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
     let _ = conn.execute("ALTER TABLE sale_lines ADD COLUMN cost_paise INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE sale_lines ADD COLUMN hsn TEXT", []);
     let _ = conn.execute("ALTER TABLE sale_lines ADD COLUMN gst_rate INTEGER", []);
+    let _ = conn.execute("ALTER TABLE sale_lines ADD COLUMN batch_no TEXT", []);
+    let _ = conn.execute("ALTER TABLE sale_lines ADD COLUMN expiry TEXT", []);
     let _ = conn.execute("ALTER TABLE purchase_lines ADD COLUMN hsn TEXT", []);
     let _ = conn.execute("ALTER TABLE purchase_lines ADD COLUMN gst_rate INTEGER", []);
+    let _ = conn.execute("ALTER TABLE purchase_lines ADD COLUMN batch_no TEXT", []);
+    let _ = conn.execute("ALTER TABLE purchase_lines ADD COLUMN expiry TEXT", []);
     let _ = conn.execute("ALTER TABLE party_ledger ADD COLUMN payment_mode TEXT NOT NULL DEFAULT 'cash'", []);
     let _ = conn.execute("ALTER TABLE party_ledger ADD COLUMN remark TEXT", []);
     let _ = conn.execute("ALTER TABLE settings ADD COLUMN is_gst_registered INTEGER NOT NULL DEFAULT 1", []);

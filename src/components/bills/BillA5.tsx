@@ -103,6 +103,10 @@ export const BillA5: React.FC<BillA5Props> = ({
                     <span className="inline-block border border-slate-900 bg-slate-900 text-white font-bold text-[10px] uppercase px-1.5 py-0.5 rounded">
                       {isWithoutTax
                         ? "BILL / CASH MEMO"
+                        : invoice.billType === "CREDIT NOTE"
+                        ? "CREDIT NOTE"
+                        : invoice.billType === "DEBIT NOTE"
+                        ? "DEBIT NOTE"
                         : invoice.billType === "TAX INVOICE"
                         ? "TAX INVOICE"
                         : isBillOfSupply
@@ -190,7 +194,16 @@ export const BillA5: React.FC<BillA5Props> = ({
                     return (
                       <tr key={idx}>
                         <td className="py-0.5 px-1 border-r border-slate-200 text-center font-mono">{itemSr}</td>
-                        <td className="py-0.5 px-1.5 border-r border-slate-200 font-semibold break-words max-w-[150px]">{item.name}</td>
+                        <td className="py-0.5 px-1.5 border-r border-slate-200 font-semibold break-words max-w-[150px]">
+                          <div>{item.name}</div>
+                          {(item.batchNo || item.expiry) && (
+                            <div className="text-[8px] font-mono font-normal text-slate-500 leading-tight">
+                              {item.batchNo ? `B: ${item.batchNo}` : ""}
+                              {item.batchNo && item.expiry ? " | " : ""}
+                              {item.expiry ? `Exp: ${item.expiry}` : ""}
+                            </div>
+                          )}
+                        </td>
                         {cols.hsn && !isBillOfSupply && !isWithoutTax && (
                           <td className="py-0.5 px-1 border-r border-slate-200 text-center font-mono">{item.hsn}</td>
                         )}

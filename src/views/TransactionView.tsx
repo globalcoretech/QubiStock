@@ -1,7 +1,18 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { AppSettings, Item, Godown, Party, Feedback, LastRates, SearchableOption } from "../types";
+import {
+  AppSettings,
+  Item,
+  Godown,
+  Party,
+  Feedback,
+  LastRates,
+  SearchableOption,
+  PosVoucherMode,
+  BatchInfo,
+  ExpiredBatchInfo,
+} from "../types";
 import { Translations, Language } from "../i18n";
 import { formatCurrency } from "../utils/formatters";
 import { formatBillNumber } from "../utils/billNumber";
@@ -25,6 +36,8 @@ import {
 
 interface TransactionViewProps {
   type: "purchase" | "sale";
+  voucherMode?: PosVoucherMode;
+  onVoucherModeChange?: (mode: PosVoucherMode) => void;
   isActive?: boolean;
   settings?: AppSettings;
   refreshTrigger: number;
@@ -40,6 +53,8 @@ interface TransactionViewProps {
 
 export function TransactionView({
   type,
+  voucherMode: voucherModeProp,
+  onVoucherModeChange,
   isActive = true,
   settings,
   refreshTrigger,
@@ -52,6 +67,21 @@ export function TransactionView({
   onDirtyChange,
   onSavingChange,
 }: TransactionViewProps) {
+  const [internalVoucherMode, setInternalVoucherMode] = useState<PosVoucherMode>(voucherModeProp || type);
+  useEffect(() => {
+    if (voucherModeProp) {
+      setInternalVoucherMode(voucherModeProp);
+    }
+  }, [voucherModeProp]);
+
+  const activeMode: PosVoucherMode = voucherModeProp || internalVoucherMode;
+  const switchVoucherMode = (mode: PosVoucherMode) => {
+    if (onVoucherModeChange) {
+      onVoucherModeChange(mode);
+    } else {
+      setInternalVoucherMode(mode);
+    }
+  };
   const [items, setItems] = useState<Item[]>([]);
   const [godowns, setGodowns] = useState<Godown[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
@@ -95,10 +125,19 @@ export function TransactionView({
     }
   };
 
-  const isSale = type === "sale";
+  const isSale = activeMode === "sale";
+  const isPurchase = activeMode === "purchase";
+  const isCreditNote = activeMode === "credit_note";
+  const isDebitNote = activeMode === "debit_note";
+  const isExpiryWriteoff = activeMode === "expiry_writeoff";
+  const isNoteMode = isCreditNote || isDebitNote;
+  const isSupplierSide = isPurchase || isDebitNote;
   const isBillBlocked =
     isSale &&
     (!settings?.shopName?.trim() || (settings?.isGstRegistered && !settings?.gstin?.trim()));
+
+  const [originalInvoiceNo, setOriginalInvoiceNo] = useState("");
+  const [noteReason, setNoteReason] = useState("");
 
   const [showPurchaseImport, setShowPurchaseImport] = useState(false);
   const [importedMissingParty, setImportedMissingParty] = useState<{ name: string; gstin?: string } | null>(null);
@@ -249,15 +288,30 @@ export function TransactionView({
     }
   }, [lines.length, type]);
 
-  const pType = type === "purchase" ? "supplier" : "customer";
+  const pType = isSupplierSide ? "supplier" : "customer";
   const selectedParty = parties.find((p) => p.id.toString() === partyId);
-  const isCompositionSupplier = type === "purchase" && selectedParty?.category === "composition";
+  const isCompositionSupplier = isSupplierSide && selectedParty?.category === "composition";
+
+  const getModeBillMeta = (mode: PosVoucherMode) => {
+    switch (mode) {
+      case "purchase":
+        return { billType: "purchase", prefix: "PUR" };
+      case "credit_note":
+        return { billType: "credit_note", prefix: "CN" };
+      case "debit_note":
+        return { billType: "debit_note", prefix: "DN" };
+      case "expiry_writeoff":
+        return { billType: "writeoff", prefix: "EXP" };
+      default:
+        return { billType: "sale", prefix: settings?.fyPrefix || "KK" };
+    }
+  };
 
   const refreshNextInvoicePreview = async (dateStr: string) => {
+    const { billType, prefix } = getModeBillMeta(activeMode);
     try {
-      const prefix = type === "purchase" ? "PUR" : settings?.fyPrefix || "KK";
       const nextNo = await invoke<string>("get_next_bill_number_cmd", {
-        billType: type,
+        billType,
         date: dateStr,
         prefix,
       });
@@ -266,7 +320,6 @@ export function TransactionView({
       }
     } catch (e) {
       console.error("get_next_bill_number_cmd error:", e);
-      const prefix = type === "purchase" ? "PUR" : settings?.fyPrefix || "KK";
       setInvoiceNo(formatBillNumber(1, prefix, dateStr));
     }
   };
@@ -275,7 +328,7 @@ export function TransactionView({
     if (!alteringInvoiceNo) {
       refreshNextInvoicePreview(date);
     }
-  }, [type, date, settings?.fyPrefix, refreshTrigger, alteringInvoiceNo]);
+  }, [activeMode, date, settings?.fyPrefix, refreshTrigger, alteringInvoiceNo]);
 
   // Load existing invoice for alteration
   useEffect(() => {
@@ -390,10 +443,9 @@ export function TransactionView({
 
     try {
       const ptRes = await invoke<Party[]>("get_parties_cmd", { partyType: pType });
-      const validParties =
-        type === "purchase"
-          ? ptRes.filter((p) => p.id !== 1 && !p.name.toLowerCase().includes("walk-in"))
-          : ptRes;
+      const validParties = isSupplierSide
+        ? ptRes.filter((p) => p.id !== 1 && !p.name.toLowerCase().includes("walk-in"))
+        : ptRes;
       
       setParties((prev) => {
         if (alteringInvoiceNo) {
@@ -408,8 +460,8 @@ export function TransactionView({
       // Auto-prefill default walk-in cash party for sale ONLY when not in alteration mode
       if (!alteringInvoiceNo) {
         setPartyId((prev) => {
-          if (prev) return prev;
-          if (type === "sale" && validParties.length > 0) {
+          if (prev && validParties.some((p) => p.id.toString() === prev)) return prev;
+          if (isSale && validParties.length > 0) {
             const walkin = validParties.find((p) => p.id === 1) || validParties[0];
             return walkin.id.toString();
           }
@@ -443,7 +495,7 @@ export function TransactionView({
         });
       }
     }
-  }, [type, refreshTrigger]);
+  }, [activeMode, refreshTrigger]);
 
 
 
@@ -479,23 +531,34 @@ export function TransactionView({
       const itId = parseInt(itemIdVal);
       const gdId = parseInt(gIdVal);
 
-      const [stockMilli, rates] = await Promise.all([
+      const [stockMilli, rates, batches] = await Promise.all([
         invoke<number>("get_available_stock_cmd", { itemId: itId, godownId: gdId }),
         invoke<LastRates>("get_last_rates_cmd", { itemId: itId }),
+        invoke<BatchInfo[]>("get_item_batches_cmd", { itemId: itId, godownId: gdId, asOfDate: date }).catch(() => [] as BatchInfo[]),
       ]);
+
+      const batchList = Array.isArray(batches) ? batches : [];
 
       setLines((prev) => {
         const newL = [...prev];
         if (newL[idx]) {
           newL[idx].availableStock = stockMilli;
           newL[idx].lastRates = rates;
+          newL[idx].batches = batchList;
+          if (isSale && !newL[idx].batchNo && batchList.length > 0) {
+            const firstValid = batchList.find((b) => !b.is_expired);
+            if (firstValid) {
+              newL[idx].batchNo = firstValid.batch_no;
+              newL[idx].expiry = firstValid.expiry || "";
+            }
+          }
           if (!newL[idx].rate) {
-            if (type === "purchase" && rates.last_purchase) {
+            if (isSupplierSide && rates?.last_purchase) {
               newL[idx].rate = (rates.last_purchase.rate / 100).toString();
-            } else if (type === "sale") {
-              if (rates.last_sale) {
+            } else if (isSale || isCreditNote) {
+              if (rates?.last_sale) {
                 newL[idx].rate = (rates.last_sale.rate / 100).toString();
-              } else if (rates.last_purchase) {
+              } else if (rates?.last_purchase) {
                 newL[idx].rate = (rates.last_purchase.rate / 100).toString();
               }
             }
@@ -508,16 +571,66 @@ export function TransactionView({
     }
   };
 
+  const loadExpiredBatches = async () => {
+    setFeedback(null);
+    try {
+      const gdId = godownId ? parseInt(godownId, 10) : null;
+      const expired = await invoke<ExpiredBatchInfo[]>("get_expired_batches_cmd", {
+        asOfDate: date,
+        godownId: gdId && !isNaN(gdId) ? gdId : null,
+      });
+      if (!expired || expired.length === 0) {
+        setFeedback({
+          message: lang === "hi" ? "कोई एक्सपायर बैच उपलब्ध नहीं है।" : "No expired batches found for write-off.",
+          isError: false,
+        });
+        return;
+      }
+      setLines(
+        expired.map((b) => ({
+          itemId: b.item_id.toString(),
+          qty: (b.qty_base / 1000).toString(),
+          unit: b.base_unit,
+          rate: "0",
+          gst: 0,
+          batchNo: b.batch_no,
+          expiry: b.expiry || "",
+          batches: [b],
+          availableStock: b.qty_base,
+          lastRates: null,
+        }))
+      );
+      setLinesPage(1);
+      setFeedback({
+        message:
+          lang === "hi"
+            ? `${expired.length} एक्सपायर बैच लोड किए गए`
+            : `Loaded ${expired.length} expired batch(es) for review`,
+        isError: false,
+      });
+    } catch (e: any) {
+      setFeedback({ message: String(e), isError: true });
+    }
+  };
+
   const updateLine = (idx: number, field: string, val: any, itemsOverride?: Item[]) => {
     const newL = [...lines];
     newL[idx][field] = val;
     if (field === "itemId") {
+      newL[idx].batchNo = "";
+      newL[idx].expiry = "";
+      newL[idx].batches = [];
       const sourceItems = itemsOverride || items;
       const it = sourceItems.find((x) => x.id.toString() === val);
       if (it) {
         newL[idx].unit = it.base_unit;
         newL[idx].gst = isCompositionSupplier ? 0 : it.gst_rate ? it.gst_rate / 1000 : 0;
         fetchLineInfo(idx, val, godownId);
+      }
+    } else if (field === "batchNo" && !isPurchase) {
+      const matched = (newL[idx].batches as BatchInfo[] | undefined)?.find((b) => b.batch_no === val);
+      if (matched) {
+        newL[idx].expiry = matched.expiry || "";
       }
     }
     setLines(newL);
@@ -553,9 +666,13 @@ export function TransactionView({
     totalTaxable += taxb;
     totalGst += taxAmt;
 
-    if (type === "sale" && l.itemId) {
+    if ((isSale || isDebitNote || isExpiryWriteoff) && l.itemId) {
       const qMilli = q * 1000;
-      if (qMilli > (l.availableStock || 0)) {
+      const batchAvail =
+        l.batchNo && Array.isArray(l.batches)
+          ? l.batches.find((b: BatchInfo) => b.batch_no === l.batchNo)?.qty_base ?? l.availableStock ?? 0
+          : l.availableStock || 0;
+      if (qMilli > batchAvail) {
         hasOversell = true;
         const it = items.find((x) => x.id.toString() === l.itemId);
         if (it) oversoldItemName = it.name;
@@ -594,12 +711,12 @@ export function TransactionView({
       return;
     }
 
-    if (!isSale && (!partyId || partyId === "1" || selectedParty?.name?.toLowerCase().includes("walk-in"))) {
+    if (isSupplierSide && (!partyId || partyId === "1" || selectedParty?.name?.toLowerCase().includes("walk-in"))) {
       setFeedback({ message: "पहले सप्लायर चुनो", isError: true });
       return;
     }
 
-    if (!isSale && !supplierInvoiceNo.trim()) {
+    if (isPurchase && !supplierInvoiceNo.trim()) {
       setFeedback({
         message: lang === "hi" ? "सप्लायर का बिल नंबर आवश्यक है (Supplier invoice number required)!" : "Supplier invoice number is required!",
         isError: true,
@@ -615,6 +732,19 @@ export function TransactionView({
           isError: true,
         });
         return;
+      }
+      // Hard expired-batch check on frontend (mirrors backend hard block)
+      for (const l of lines) {
+        if (l.itemId && l.batchNo && l.expiry && l.expiry.trim() !== "" && l.expiry.trim() < date.trim()) {
+          setFeedback({
+            message:
+              lang === "hi"
+                ? `एक्सपायर बैच '${l.batchNo}' (${l.expiry}) बिक्री में नहीं बेचा जा सकता!`
+                : `Cannot sell expired batch '${l.batchNo}' (expiry: ${l.expiry})!`,
+            isError: true,
+          });
+          return;
+        }
       }
     }
 
@@ -635,14 +765,15 @@ export function TransactionView({
       setLines(nonEmptyLines);
     }
 
-    if (!invoiceNo.trim() || !partyId || !godownId || activeLines.length === 0) {
+    if (!invoiceNo.trim() || (!isExpiryWriteoff && !partyId) || !godownId || activeLines.length === 0) {
       setFeedback({ message: t.salePurchase.validationError, isError: true });
       return;
     }
 
     for (let i = 0; i < activeLines.length; i++) {
       const l = activeLines[i];
-      if (!l.itemId || !l.qty || parseFloat(l.qty) <= 0 || l.rate === "" || parseFloat(l.rate) < 0) {
+      const invalidRate = !isExpiryWriteoff && (l.rate === "" || parseFloat(l.rate) < 0);
+      if (!l.itemId || !l.qty || parseFloat(l.qty) <= 0 || invalidRate) {
         setFeedback({ message: t.salePurchase.validationError, isError: true });
         return;
       }
@@ -702,6 +833,8 @@ export function TransactionView({
         cgst,
         sgst,
         igst,
+        batch_no: l.batchNo?.trim() ? l.batchNo.trim() : null,
+        expiry: l.expiry?.trim() ? l.expiry.trim() : null,
       };
     });
 
@@ -713,14 +846,14 @@ export function TransactionView({
     const payload = {
       invoice_no: savedInv,
       date,
-      party_id: parseInt(partyId),
+      party_id: parseInt(partyId || "0"),
       godown_id: parseInt(godownId),
-      type_: type,
+      type_: isPurchase ? "purchase" : "sale",
       payment_mode: paymentMode,
       paid_amount: paidPaise,
       shop_state: shopState || null,
-      supplier_invoice_no: type === "purchase" ? supplierInvoiceNo.trim() : null,
-      supplier_invoice_date: type === "purchase" ? supplierInvoiceDate : null,
+      supplier_invoice_no: isPurchase ? supplierInvoiceNo.trim() : null,
+      supplier_invoice_date: isPurchase ? supplierInvoiceDate : null,
       lines: formattedLines,
     };
 
@@ -760,15 +893,59 @@ export function TransactionView({
         return;
       }
 
-      const finalInvNo = await invoke<string>("save_invoice_cmd", { payload });
-      const displayInv = finalInvNo || savedInv;
+      let displayInv = savedInv;
+      if (isCreditNote || isDebitNote) {
+        const notePayload = {
+          invoice_no: savedInv || null,
+          date,
+          party_id: parseInt(partyId),
+          godown_id: parseInt(godownId),
+          original_invoice_no: originalInvoiceNo.trim() || null,
+          reason: noteReason.trim() || null,
+          shop_state: shopState || null,
+          lines: formattedLines,
+        };
+        const cmd = isCreditNote ? "save_credit_note_cmd" : "save_debit_note_cmd";
+        const noteNo = await invoke<string>(cmd, { payload: notePayload });
+        displayInv = noteNo || savedInv;
+        setFeedback({
+          message: `${isCreditNote ? "Credit Note" : "Debit Note"} saved (${displayInv} • ${formatCurrency(Math.round(grandTotalRupees * 100))})`,
+          isError: false,
+        });
+      } else if (isExpiryWriteoff) {
+        let lastWoNo = savedInv;
+        for (let i = 0; i < lines.length; i++) {
+          const l = lines[i];
+          if (!l.itemId || !l.qty) continue;
+          const woPayload = {
+            writeoff_no: i === 0 && savedInv ? savedInv : null,
+            date,
+            godown_id: parseInt(godownId),
+            item_id: parseInt(l.itemId),
+            batch_no: l.batchNo?.trim() || null,
+            expiry: l.expiry?.trim() || null,
+            qty: Math.round(parseFloat(l.qty) * 1000),
+            unit: l.unit,
+            reason: noteReason.trim() || "Expiry / damage write-off",
+          };
+          lastWoNo = await invoke<string>("save_expiry_writeoff_cmd", { payload: woPayload });
+        }
+        displayInv = lastWoNo || savedInv;
+        setFeedback({
+          message: `Expiry Write-Off saved (${displayInv})`,
+          isError: false,
+        });
+      } else {
+        const finalInvNo = await invoke<string>("save_invoice_cmd", { payload });
+        displayInv = finalInvNo || savedInv;
+        setFeedback({
+          message: `${t.salePurchase.saveSuccess} (${displayInv} • ${formatCurrency(Math.round(grandTotalRupees * 100))})`,
+          isError: false,
+        });
+      }
       setLastSavedInvoiceNo(displayInv);
-      setFeedback({
-        message: `${t.salePurchase.saveSuccess} (${displayInv} • ${formatCurrency(Math.round(grandTotalRupees * 100))})`,
-        isError: false,
-      });
 
-      // Reset for next bill with sequential FY bill number
+      // Reset for next voucher
       setLines([
         {
           itemId: "",
@@ -776,6 +953,9 @@ export function TransactionView({
           unit: "kg",
           rate: "",
           gst: 0,
+          batchNo: "",
+          expiry: "",
+          batches: [],
           availableStock: 0,
           lastRates: null,
         },
@@ -783,7 +963,9 @@ export function TransactionView({
       setPaidAmountRupees("");
       setPaymentMode("cash");
       setSupplierInvoiceNo("");
-      if (type === "purchase") {
+      setOriginalInvoiceNo("");
+      setNoteReason("");
+      if (isSupplierSide) {
         setPartyId("");
       }
       const today = localTodayIso();
@@ -945,9 +1127,27 @@ export function TransactionView({
         } else {
           document.getElementById("purchase-supplier-inv")?.focus();
         }
-      } else if (!isSale && e.altKey && (e.key === "i" || e.key === "I")) {
+      } else if (isPurchase && e.altKey && (e.key === "i" || e.key === "I")) {
         e.preventDefault();
         setShowPurchaseImport(true);
+      } else if (isExpiryWriteoff && e.altKey && (e.key === "l" || e.key === "L")) {
+        e.preventDefault();
+        loadExpiredBatches();
+      } else if (!onVoucherModeChange && (e.ctrlKey || e.metaKey) && e.key === "F8") {
+        e.preventDefault();
+        switchVoucherMode("credit_note");
+      } else if (!onVoucherModeChange && (e.ctrlKey || e.metaKey) && e.key === "F9") {
+        e.preventDefault();
+        switchVoucherMode("debit_note");
+      } else if (!onVoucherModeChange && (e.ctrlKey || e.metaKey) && (e.key === "e" || e.key === "E")) {
+        e.preventDefault();
+        switchVoucherMode("expiry_writeoff");
+      } else if (!onVoucherModeChange && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F8") {
+        e.preventDefault();
+        switchVoucherMode("sale");
+      } else if (!onVoucherModeChange && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9") {
+        e.preventDefault();
+        switchVoucherMode("purchase");
       } else if (e.key === "End") {
         const activeEl = document.activeElement as HTMLInputElement | null;
         if (
@@ -964,17 +1164,85 @@ export function TransactionView({
       } else if (e.altKey && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
         addLine();
-      } else if (e.ctrlKey && e.key === "Enter") {
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.key === "s" || e.key === "S")) {
         e.preventDefault();
-        handleInitiateSaveWithMode("with_tax");
+        handleInitiateSaveWithMode(isSale ? "with_tax" : "none");
       }
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [isActive, type, lines, items, partyId, godownId, invoiceNo, isBillBlocked, hasOversell, isConfirmModalOpen, pendingTaxMode, paymentMode, showScreenConfig, discountConfig]);
+  }, [isActive, type, activeMode, lines, items, partyId, godownId, invoiceNo, supplierInvoiceNo, supplierInvoiceDate, date, isBillBlocked, hasOversell, isConfirmModalOpen, pendingTaxMode, paymentMode, showScreenConfig, discountConfig, originalInvoiceNo, noteReason]);
+
+  const posModes: { mode: PosVoucherMode; label: string; shortcut: string; activeCls: string }[] = [
+    { mode: "sale", label: "Sale", shortcut: "F8", activeCls: "bg-emerald-600 text-white border-emerald-700" },
+    { mode: "purchase", label: "Purchase", shortcut: "F9", activeCls: "bg-blue-600 text-white border-blue-700" },
+    { mode: "credit_note", label: "Credit Note", shortcut: "Ctrl+F8", activeCls: "bg-amber-600 text-white border-amber-700" },
+    { mode: "debit_note", label: "Debit Note", shortcut: "Ctrl+F9", activeCls: "bg-indigo-600 text-white border-indigo-700" },
+    { mode: "expiry_writeoff", label: "Expiry Write-Off", shortcut: "Ctrl+E", activeCls: "bg-rose-600 text-white border-rose-700" },
+  ];
+
+  const modeTitle =
+    activeMode === "sale"
+      ? lang === "hi"
+        ? "बिल बनाओ (बिक्री)"
+        : "Create Bill (Sale)"
+      : activeMode === "purchase"
+      ? lang === "hi"
+        ? "माल आया (खरीदी)"
+        : "Purchase Entry (In)"
+      : activeMode === "credit_note"
+      ? "Credit Note (Sale Return)"
+      : activeMode === "debit_note"
+      ? "Debit Note (Purchase Return)"
+      : "Expiry / Damage Write-Off";
 
   return (
     <div className="h-full max-h-full flex flex-col justify-between overflow-hidden gap-2 text-ink font-body select-none">
+      {/* POS Voucher Mode Switcher Bar */}
+      <div
+        data-testid="pos-voucher-mode-bar"
+        className="bg-surface border border-border rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 flex-shrink-0"
+      >
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {posModes.map((m) => {
+            const active = activeMode === m.mode;
+            return (
+              <button
+                key={m.mode}
+                type="button"
+                data-testid={`pos-mode-${m.mode}`}
+                onClick={() => switchVoucherMode(m.mode)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                  active
+                    ? m.activeCls
+                    : "bg-paper border-border text-ink hover:bg-slate-100"
+                }`}
+              >
+                <span>{m.label}</span>
+                <kbd
+                  className={`px-1 py-0.5 rounded text-[9px] font-mono ${
+                    active ? "bg-black/20 text-white" : "bg-slate-200/80 text-slate-700"
+                  }`}
+                >
+                  {m.shortcut}
+                </kbd>
+              </button>
+            );
+          })}
+        </div>
+        {isExpiryWriteoff && (
+          <button
+            type="button"
+            data-testid="load-expired-batches-btn"
+            onClick={loadExpiredBatches}
+            className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-rose-50 border border-rose-300 text-rose-800 hover:bg-rose-100 flex items-center gap-1.5 cursor-pointer flex-shrink-0"
+          >
+            <span>Load All Expired Batches</span>
+            <kbd className="px-1 py-0.5 rounded text-[9px] font-mono bg-rose-200 text-rose-900">Alt+L</kbd>
+          </button>
+        )}
+      </div>
+
       {/* 1. Header with Colorful Module Strip on Top */}
       <div
         className={`bg-surface border border-border border-t-4 ${accentColor} rounded-panel p-2 px-3.5 shadow-2xs flex items-center justify-between gap-3 flex-shrink-0`}
@@ -989,15 +1257,7 @@ export function TransactionView({
           </div>
           <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
             <h2 className="font-serif text-base sm:text-lg font-bold tracking-tight text-ink flex items-center gap-2 truncate">
-              <span>
-                {isSale
-                  ? lang === "hi"
-                    ? "बिल बनाओ (बिक्री)"
-                    : "Create Bill (Sale)"
-                  : lang === "hi"
-                  ? "माल आया (खरीदी)"
-                  : "Purchase Entry (In)"}
-              </span>
+              <span>{modeTitle}</span>
             </h2>
 
             {/* 1. Date (Left-to-Right #1, DD-MM-YYYY) */}
@@ -1083,7 +1343,11 @@ export function TransactionView({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    document.getElementById(`${type}-party-trigger`)?.focus();
+                    if (isExpiryWriteoff) {
+                      document.getElementById("writeoff-reason")?.focus();
+                    } else {
+                      document.getElementById(`${type}-party-trigger`)?.focus();
+                    }
                   } else if (e.key === "Backspace") {
                     e.preventDefault();
                     if (isSale) {
@@ -1446,68 +1710,146 @@ export function TransactionView({
         >
           {/* Top Row: Party Selection + Item Quick Search */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pb-2.5 border-b border-border/80 flex-shrink-0">
-            {/* Party Select */}
-            <div className={isSale ? "sm:col-span-6" : "sm:col-span-5"}>
-              <div className="flex justify-between items-center mb-1">
-                <label className="text-[11px] font-bold text-muted uppercase tracking-wider">
-                  {isSale
-                    ? lang === "hi"
+            {/* Party Select (hidden for internal Expiry Write-Off) */}
+            {!isExpiryWriteoff && (
+              <div className={isSale ? "sm:col-span-6" : isNoteMode ? "sm:col-span-4" : "sm:col-span-5"}>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-[11px] font-bold text-muted uppercase tracking-wider">
+                    {isSupplierSide
+                      ? lang === "hi"
+                        ? "सप्लायर (Supplier)"
+                        : "Supplier"
+                      : lang === "hi"
                       ? "ग्राहक (Customer)"
-                      : "Customer"
-                    : lang === "hi"
-                    ? "सप्लायर (Supplier)"
-                    : "Supplier"}{" "}
-                  *
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setIsPartyModalOpen(true)}
-                  className="text-[11px] text-forest hover:underline font-bold"
-                >
-                  + {t.common.newParty}
-                </button>
-              </div>
-              <div data-testid="transaction-party-select">
-                <SearchableSelect
-                  triggerId={`${type}-party-trigger`}
-                  acceptSelectedOnEnter={isSale}
-                  options={partyOptions}
-                  value={partyId}
-                  onChange={(val) => {
-                    setPartyId(val);
-                    if (val) setImportedMissingParty(null);
-                  }}
-                  onBackspacePrev={() => document.getElementById(`${type}-godown-select`)?.focus()}
-                  onEnterNext={() => {
-                    if (!isSale) {
-                      document.getElementById("purchase-supplier-inv")?.focus();
-                    } else {
-                      document.getElementById(`${type}-row-item-0`)?.focus();
-                    }
-                  }}
-                  placeholder={t.salePurchase.partySelectPlaceholder}
-                />
-              </div>
-              {!partyId && importedMissingParty && (
-                <div
-                  data-testid="imported-missing-party-badge"
-                  className="mt-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-[11px]"
-                >
-                  <span className="text-amber-900 font-semibold truncate">
-                    ⚠️ {lang === "hi" ? "नई पार्टी:" : "New Party:"} <strong>{importedMissingParty.name}</strong>
-                  </span>
+                      : "Customer"}{" "}
+                    *
+                  </label>
                   <button
                     type="button"
                     onClick={() => setIsPartyModalOpen(true)}
-                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold flex-shrink-0 cursor-pointer"
+                    className="text-[11px] text-forest hover:underline font-bold"
                   >
-                    + {lang === "hi" ? "जोड़ें" : "Add Party"}
+                    + {t.common.newParty}
                   </button>
                 </div>
-              )}
-            </div>
+                <div data-testid="transaction-party-select">
+                  <SearchableSelect
+                    triggerId={`${type}-party-trigger`}
+                    acceptSelectedOnEnter={isSale || isCreditNote}
+                    options={partyOptions}
+                    value={partyId}
+                    onChange={(val) => {
+                      setPartyId(val);
+                      if (val) setImportedMissingParty(null);
+                    }}
+                    onBackspacePrev={() => document.getElementById(`${type}-godown-select`)?.focus()}
+                    onEnterNext={() => {
+                      if (isPurchase) {
+                        document.getElementById("purchase-supplier-inv")?.focus();
+                      } else if (isNoteMode) {
+                        document.getElementById("note-original-inv")?.focus();
+                      } else {
+                        document.getElementById(`${type}-row-item-0`)?.focus();
+                      }
+                    }}
+                    placeholder={t.salePurchase.partySelectPlaceholder}
+                  />
+                </div>
+                {!partyId && importedMissingParty && (
+                  <div
+                    data-testid="imported-missing-party-badge"
+                    className="mt-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <span className="text-amber-900 font-semibold truncate">
+                      ⚠️ {lang === "hi" ? "नई पार्टी:" : "New Party:"} <strong>{importedMissingParty.name}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsPartyModalOpen(true)}
+                      className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold flex-shrink-0 cursor-pointer"
+                    >
+                      + {lang === "hi" ? "जोड़ें" : "Add Party"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
-            {!isSale && (
+            {isNoteMode && (
+              <>
+                <div className="sm:col-span-4">
+                  <label className="text-[11px] font-bold text-muted uppercase tracking-wider block mb-1">
+                    Original Invoice No
+                  </label>
+                  <input
+                    id="note-original-inv"
+                    type="text"
+                    value={originalInvoiceNo}
+                    onChange={(e) => setOriginalInvoiceNo(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        document.getElementById("note-reason")?.focus();
+                      } else if (e.key === "Backspace" && !originalInvoiceNo) {
+                        e.preventDefault();
+                        document.getElementById(`${type}-party-trigger`)?.focus();
+                      }
+                    }}
+                    placeholder="e.g. KK/26-27/0001"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono font-bold bg-paper border border-border rounded-lg focus:outline-none focus:border-forest"
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <label className="text-[11px] font-bold text-muted uppercase tracking-wider block mb-1">
+                    Reason
+                  </label>
+                  <input
+                    id="note-reason"
+                    type="text"
+                    value={noteReason}
+                    onChange={(e) => setNoteReason(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        document.getElementById(`${type}-row-item-0`)?.focus();
+                      } else if (e.key === "Backspace" && !noteReason) {
+                        e.preventDefault();
+                        document.getElementById("note-original-inv")?.focus();
+                      }
+                    }}
+                    placeholder="Return reason..."
+                    className="w-full px-2.5 py-1.5 text-xs font-semibold bg-paper border border-border rounded-lg focus:outline-none focus:border-forest"
+                  />
+                </div>
+              </>
+            )}
+
+            {isExpiryWriteoff && (
+              <div className="sm:col-span-6">
+                <label className="text-[11px] font-bold text-muted uppercase tracking-wider block mb-1">
+                  Write-Off Reason
+                </label>
+                <input
+                  id="writeoff-reason"
+                  type="text"
+                  value={noteReason}
+                  onChange={(e) => setNoteReason(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      document.getElementById(`${type}-row-item-0`)?.focus();
+                    } else if (e.key === "Backspace" && !noteReason) {
+                      e.preventDefault();
+                      document.getElementById(`${type}-godown-select`)?.focus();
+                    }
+                  }}
+                  placeholder="Expired / damaged stock write-off..."
+                  className="w-full px-2.5 py-1.5 text-xs font-semibold bg-paper border border-border rounded-lg focus:outline-none focus:border-forest"
+                />
+              </div>
+            )}
+
+            {isPurchase && (
               <>
                 <div className="sm:col-span-4">
                   <div className="flex justify-between items-center mb-1">
@@ -1587,23 +1929,27 @@ export function TransactionView({
               <thead className="bg-slate-100/90 sticky top-0 border-b border-slate-300 text-slate-700 font-bold z-10">
                 <tr className="divide-x divide-slate-300">
                   <th className="py-2 px-2 w-8 text-center">#</th>
-                  <th className="py-2 px-2.5 w-5/12">
+                  <th className="py-2 px-2.5 w-4/12">
                     {lang === "hi" ? "आइटम का नाम (लिखें या F2)" : "Item Name (Type or F2)"}
                   </th>
+                  <th className="py-2 px-2 w-28">Batch</th>
+                  {isPurchase && <th className="py-2 px-2 w-24">Expiry</th>}
                   <th className="py-2 px-2 w-16 text-right">{t.salePurchase.itemsTableHeader.qty}</th>
                   <th className="py-2 px-1.5 w-12 text-center">{t.common.unit}</th>
-                  <th className="py-2 px-2 w-24 text-right">
-                    {isSale
-                      ? t.salePurchase.itemsTableHeader.rate
-                      : lang === "hi"
-                      ? "खरीद दर (₹)"
-                      : "Purchase Rate (₹)"}
-                  </th>
-                  {discountConfig.enableNormalDiscount && (
+                  {!isExpiryWriteoff && (
+                    <th className="py-2 px-2 w-24 text-right">
+                      {isSale || isCreditNote
+                        ? t.salePurchase.itemsTableHeader.rate
+                        : lang === "hi"
+                        ? "खरीद दर (₹)"
+                        : "Purchase Rate (₹)"}
+                    </th>
+                  )}
+                  {discountConfig.enableNormalDiscount && !isExpiryWriteoff && (
                     <th className="py-2 px-1.5 w-14 text-right">{lang === "hi" ? "छूट%" : "Disc%"}</th>
                   )}
-                  <th className="py-2 px-1.5 w-12 text-center">GST%</th>
-                  <th className="py-2 px-2.5 w-24 text-right">{t.common.total}</th>
+                  {!isExpiryWriteoff && <th className="py-2 px-1.5 w-12 text-center">GST%</th>}
+                  {!isExpiryWriteoff && <th className="py-2 px-2.5 w-24 text-right">{t.common.total}</th>}
                   <th className="py-2 px-1 w-8 text-center">×</th>
                 </tr>
               </thead>
@@ -1643,9 +1989,16 @@ export function TransactionView({
                             if (globalIdx === 0) {
                               if (isSale) {
                                 document.getElementById(`${type}-party-trigger`)?.focus();
+                              } else if (isNoteMode) {
+                                document.getElementById("note-reason")?.focus();
+                              } else if (isExpiryWriteoff) {
+                                document.getElementById("writeoff-reason")?.focus();
                               } else {
                                 document.getElementById("purchase-supplier-date")?.focus();
                               }
+                            } else if (isExpiryWriteoff) {
+                              const prevQty = formRef.current?.querySelector(`[data-row-qty="${globalIdx - 1}"]`) as HTMLInputElement | null;
+                              prevQty?.focus();
                             } else if (discountConfig.enableNormalDiscount) {
                               const prevDisc = formRef.current?.querySelector(`[data-testid="row-disc-${globalIdx - 1}"]`) as HTMLInputElement | null;
                               prevDisc?.focus();
@@ -1665,6 +2018,16 @@ export function TransactionView({
                               : undefined
                           }
                           onEnterNext={() => {
+                            if (isPurchase) {
+                              const batchEl = formRef.current?.querySelector(`[data-row-batch="${globalIdx}"]`) as HTMLInputElement | null;
+                              batchEl?.focus();
+                              batchEl?.select();
+                              return;
+                            }
+                            if (!isSale && Array.isArray(l.batches) && l.batches.length > 0) {
+                              document.getElementById(`${type}-row-batch-${globalIdx}`)?.focus();
+                              return;
+                            }
                             const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
                             qtyEl?.focus();
                             qtyEl?.select();
@@ -1726,6 +2089,83 @@ export function TransactionView({
                         )}
                       </td>
 
+                      {/* Batch Column */}
+                      <td className="p-0 align-middle">
+                        {isPurchase ? (
+                          <input
+                            type="text"
+                            data-row-batch={globalIdx}
+                            value={l.batchNo || ""}
+                            onChange={(e) => updateLine(globalIdx, "batchNo", e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                const expEl = formRef.current?.querySelector(`[data-row-expiry="${globalIdx}"]`) as HTMLInputElement | null;
+                                expEl?.focus();
+                                expEl?.select();
+                              } else if (e.key === "Backspace" && !l.batchNo) {
+                                e.preventDefault();
+                                document.getElementById(`${type}-row-item-${globalIdx}`)?.focus();
+                              }
+                            }}
+                            placeholder="Batch..."
+                            className="w-full h-full px-1.5 py-2 text-xs font-mono font-semibold bg-transparent focus:bg-emerald-50/40 focus:outline-none"
+                          />
+                        ) : (
+                          <SearchableSelect
+                            compact
+                            triggerId={`${type}-row-batch-${globalIdx}`}
+                            acceptSelectedOnEnter
+                            options={((l.batches as BatchInfo[] | undefined) || []).map((b) => ({
+                              value: b.batch_no,
+                              label: b.batch_no,
+                              subLabel: `Exp: ${b.expiry || "N/A"} | Avail: ${(b.qty_base / 1000).toFixed(1)} ${l.unit}`,
+                              badge: b.is_expired ? "EXPIRED" : undefined,
+                              badgeColor: b.is_expired ? "bg-red-100 text-red-800" : undefined,
+                              disabled: isSale && b.is_expired,
+                            }))}
+                            value={l.batchNo || ""}
+                            onChange={(val) => updateLine(globalIdx, "batchNo", val)}
+                            onEnterNext={() => {
+                              const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
+                              qtyEl?.focus();
+                              qtyEl?.select();
+                            }}
+                            onBackspacePrev={() => {
+                              document.getElementById(`${type}-row-item-${globalIdx}`)?.focus();
+                            }}
+                            placeholder={l.itemId ? "Batch..." : "-"}
+                          />
+                        )}
+                      </td>
+
+                      {/* Expiry Column (Purchase mode) */}
+                      {isPurchase && (
+                        <td className="p-0 align-middle">
+                          <input
+                            type="text"
+                            data-row-expiry={globalIdx}
+                            value={l.expiry || ""}
+                            onChange={(e) => updateLine(globalIdx, "expiry", e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
+                                qtyEl?.focus();
+                                qtyEl?.select();
+                              } else if (e.key === "Backspace" && !l.expiry) {
+                                e.preventDefault();
+                                const batchEl = formRef.current?.querySelector(`[data-row-batch="${globalIdx}"]`) as HTMLInputElement | null;
+                                batchEl?.focus();
+                                batchEl?.select();
+                              }
+                            }}
+                            placeholder="YYYY-MM-DD"
+                            className="w-full h-full px-1.5 py-2 text-xs font-mono font-semibold bg-transparent focus:bg-emerald-50/40 focus:outline-none"
+                          />
+                        </td>
+                      )}
+
                       <td className="p-0 align-middle text-right">
                         <input
                           required
@@ -1745,12 +2185,28 @@ export function TransactionView({
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
                               e.preventDefault();
+                              if (isExpiryWriteoff) {
+                                if (globalIdx === lines.length - 1 && l.itemId) {
+                                  pendingFocusRowRef.current = globalIdx + 1;
+                                  addLine();
+                                } else {
+                                  document.getElementById(`${type}-row-item-${globalIdx + 1}`)?.focus();
+                                }
+                                return;
+                              }
                               const rateEl = formRef.current?.querySelector(`[data-row-rate="${globalIdx}"]`) as HTMLInputElement | null;
                               rateEl?.focus();
                               rateEl?.select();
                             } else if (e.key === "Backspace" && !l.qty) {
                               e.preventDefault();
-                              document.getElementById(`${type}-row-item-${globalIdx}`)?.focus();
+                              if (isPurchase) {
+                                const expEl = formRef.current?.querySelector(`[data-row-expiry="${globalIdx}"]`) as HTMLInputElement | null;
+                                expEl?.focus();
+                              } else if (!isSale && Array.isArray(l.batches) && l.batches.length > 0) {
+                                document.getElementById(`${type}-row-batch-${globalIdx}`)?.focus();
+                              } else {
+                                document.getElementById(`${type}-row-item-${globalIdx}`)?.focus();
+                              }
                             }
                           }}
                         />
@@ -1760,50 +2216,52 @@ export function TransactionView({
                         <span className="text-[11px] font-bold text-slate-500">{l.unit}</span>
                       </td>
 
-                      <td className="p-0 align-middle text-right">
-                        <input
-                          required
-                          type="number"
-                          step="0.01"
-                          data-row-rate={globalIdx}
-                          className="w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
-                          placeholder="0.00"
-                          value={l.rate}
-                          onFocus={(e) => e.currentTarget.select()}
-                          onWheel={(e) => e.currentTarget.blur()}
-                          onChange={(e) => updateLine(globalIdx, "rate", e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              if (discountConfig.enableNormalDiscount) {
-                                const discEl = formRef.current?.querySelector(`[data-testid="row-disc-${globalIdx}"]`) as HTMLInputElement | null;
-                                discEl?.focus();
-                                discEl?.select();
-                                return;
-                              }
-                              if (globalIdx === lines.length - 1 && l.itemId) {
-                                pendingFocusRowRef.current = globalIdx + 1;
-                                addLine();
-                              } else {
-                                const nextItem = document.getElementById(`${type}-row-item-${globalIdx + 1}`);
-                                if (nextItem) {
-                                  nextItem.focus();
-                                } else {
-                                  const nextQty = formRef.current?.querySelector(`[data-row-qty="${globalIdx + 1}"]`) as HTMLInputElement | null;
-                                  nextQty?.focus();
+                      {!isExpiryWriteoff && (
+                        <td className="p-0 align-middle text-right">
+                          <input
+                            required
+                            type="number"
+                            step="0.01"
+                            data-row-rate={globalIdx}
+                            className="w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
+                            placeholder="0.00"
+                            value={l.rate}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onWheel={(e) => e.currentTarget.blur()}
+                            onChange={(e) => updateLine(globalIdx, "rate", e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                if (discountConfig.enableNormalDiscount) {
+                                  const discEl = formRef.current?.querySelector(`[data-testid="row-disc-${globalIdx}"]`) as HTMLInputElement | null;
+                                  discEl?.focus();
+                                  discEl?.select();
+                                  return;
                                 }
+                                if (globalIdx === lines.length - 1 && l.itemId) {
+                                  pendingFocusRowRef.current = globalIdx + 1;
+                                  addLine();
+                                } else {
+                                  const nextItem = document.getElementById(`${type}-row-item-${globalIdx + 1}`);
+                                  if (nextItem) {
+                                    nextItem.focus();
+                                  } else {
+                                    const nextQty = formRef.current?.querySelector(`[data-row-qty="${globalIdx + 1}"]`) as HTMLInputElement | null;
+                                    nextQty?.focus();
+                                  }
+                                }
+                              } else if (e.key === "Backspace" && !l.rate) {
+                                e.preventDefault();
+                                const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
+                                qtyEl?.focus();
+                                qtyEl?.select();
                               }
-                            } else if (e.key === "Backspace" && !l.rate) {
-                              e.preventDefault();
-                              const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
-                              qtyEl?.focus();
-                              qtyEl?.select();
-                            }
-                          }}
-                        />
-                      </td>
+                            }}
+                          />
+                        </td>
+                      )}
 
-                      {discountConfig.enableNormalDiscount && (
+                      {discountConfig.enableNormalDiscount && !isExpiryWriteoff && (
                         <td className="p-0 align-middle text-right">
                           <input
                             type="number"
@@ -1830,13 +2288,17 @@ export function TransactionView({
                         </td>
                       )}
 
-                      <td className="py-1 px-1.5 align-middle text-center font-mono text-[11px] font-bold text-slate-500">
-                        {effectiveGst}%
-                      </td>
+                      {!isExpiryWriteoff && (
+                        <td className="py-1 px-1.5 align-middle text-center font-mono text-[11px] font-bold text-slate-500">
+                          {effectiveGst}%
+                        </td>
+                      )}
 
-                      <td className="py-1 px-2.5 align-middle text-right font-mono font-bold text-slate-900">
-                        {formatCurrency(Math.round(lineAmount * 100))}
-                      </td>
+                      {!isExpiryWriteoff && (
+                        <td className="py-1 px-2.5 align-middle text-right font-mono font-bold text-slate-900">
+                          {formatCurrency(Math.round(lineAmount * 100))}
+                        </td>
+                      )}
 
                       <td className="py-1 px-1 align-middle text-center">
                         {lines.length > 1 && (

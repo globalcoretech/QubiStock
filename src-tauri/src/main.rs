@@ -221,7 +221,14 @@ fn main() {
             commands::open_file_in_explorer_cmd,
             commands::open_external_url_cmd,
             commands::copy_file_to_clipboard_cmd,
-            commands::get_daybook_payments_cmd
+            commands::get_daybook_payments_cmd,
+            commands::get_item_batches_cmd,
+            commands::get_expired_batches_cmd,
+            commands::save_credit_note_cmd,
+            commands::save_debit_note_cmd,
+            commands::save_expiry_writeoff_cmd,
+            commands::get_daybook_pos_vouchers_cmd,
+            commands::get_expiry_writeoff_report_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

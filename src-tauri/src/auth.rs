@@ -190,6 +190,10 @@ pub const PERMISSION_TABLE: &[CommandPermission] = &[
     CommandPermission { name: "open_external_url_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "copy_file_to_clipboard_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_daybook_payments_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "get_item_batches_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "get_expired_batches_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "save_credit_note_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "get_daybook_pos_vouchers_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_backup_status_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_settings_cmd", min_role: MinimumRole::Staff, allowed_while_locked: true, masked_for_staff: false },
 
@@ -232,6 +236,9 @@ pub const PERMISSION_TABLE: &[CommandPermission] = &[
     CommandPermission { name: "update_user_status_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "reset_user_password_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_login_logs_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "save_debit_note_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "save_expiry_writeoff_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "get_expiry_writeoff_report_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
 ];
 
 pub const PERMISSION_MATRIX: &[(&str, MinimumRole)] = &[
@@ -289,6 +296,10 @@ pub const PERMISSION_MATRIX: &[(&str, MinimumRole)] = &[
     ("open_external_url_cmd", MinimumRole::Staff),
     ("copy_file_to_clipboard_cmd", MinimumRole::Staff),
     ("get_daybook_payments_cmd", MinimumRole::Staff),
+    ("get_item_batches_cmd", MinimumRole::Staff),
+    ("get_expired_batches_cmd", MinimumRole::Staff),
+    ("save_credit_note_cmd", MinimumRole::Staff),
+    ("get_daybook_pos_vouchers_cmd", MinimumRole::Staff),
     ("get_backup_status_cmd", MinimumRole::Staff),
     ("get_settings_cmd", MinimumRole::Staff),
 
@@ -331,6 +342,9 @@ pub const PERMISSION_MATRIX: &[(&str, MinimumRole)] = &[
     ("update_user_status_cmd", MinimumRole::Owner),
     ("reset_user_password_cmd", MinimumRole::Owner),
     ("get_login_logs_cmd", MinimumRole::Owner),
+    ("save_debit_note_cmd", MinimumRole::Owner),
+    ("save_expiry_writeoff_cmd", MinimumRole::Owner),
+    ("get_expiry_writeoff_report_cmd", MinimumRole::Owner),
 ];
 
 pub fn is_command_allowed_while_locked(command: &str) -> bool {

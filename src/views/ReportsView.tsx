@@ -18,6 +18,8 @@ import {
   PartyItemsReport,
   PartyItemSummary,
   SessionUser,
+  ExpiredBatchInfo,
+  ExpiryWriteoffReportRow,
 } from "../types";
 import { Translations, Language } from "../i18n";
 import { FeedbackBanner } from "../components/FeedbackBanner";
@@ -56,7 +58,8 @@ type ReportTab =
   | "profit_report"
   | "sales_gst_mode"
   | "item_parties"
-  | "party_items";
+  | "party_items"
+  | "expiry_writeoffs";
 
 interface ReportsViewProps {
   settings: AppSettings;
@@ -128,6 +131,8 @@ export function ReportsView({
   const [gstSummary, setGstSummary] = useState<GstSummaryReport | null>(null);
   const [hsnSummary, setHsnSummary] = useState<HsnSummaryReport | null>(null);
   const [profitReport, setProfitReport] = useState<ProfitReport | null>(null);
+  const [expiredBatches, setExpiredBatches] = useState<ExpiredBatchInfo[]>([]);
+  const [writeoffRows, setWriteoffRows] = useState<ExpiryWriteoffReportRow[]>([]);
 
   // Report 1: Sales & Profit: With GST vs Without GST
   const [salesGstModeReport, setSalesGstModeReport] = useState<SalesGstModeReport | null>(null);
@@ -321,6 +326,13 @@ export function ReportsView({
         } else {
           setPartyItemsReport(null);
         }
+      } else if (activeTab === "expiry_writeoffs") {
+        const [expList, woList] = await Promise.all([
+          invoke<ExpiredBatchInfo[]>("get_expired_batches_cmd", { asOfDate: toDate, godownId: null }).catch(() => []),
+          invoke<ExpiryWriteoffReportRow[]>("get_expiry_writeoff_report_cmd", { fromDate, toDate }).catch(() => []),
+        ]);
+        setExpiredBatches(Array.isArray(expList) ? expList : []);
+        setWriteoffRows(Array.isArray(woList) ? woList : []);
       }
     } catch (err) {
       console.error("fetchReportData error:", err);
@@ -402,6 +414,21 @@ export function ReportsView({
       const { headers, rows } = preparePartyItemsCsv(partyItemsReport);
       const safeName = (partyItemsReport.party_name || "party").replace(/[^a-zA-Z0-9_\u0900-\u097F]/g, "_");
       exportToCsv(`Party_Items_${safeName}_${partyItemsReport.direction}_${fromDate}_to_${toDate}.csv`, headers, rows);
+    } else if (activeTab === "expiry_writeoffs") {
+      const headers = ["Write-Off No", "Date", "Item", "Godown", "Batch No", "Expiry", "Qty", "Unit", "Est. Loss (INR)", "Reason"];
+      const rows = writeoffRows.map((w) => [
+        w.writeoff_no,
+        w.date,
+        w.item_name,
+        w.godown_name,
+        w.batch_no || "-",
+        w.expiry || "-",
+        (w.qty / 1000).toFixed(2),
+        w.unit,
+        (w.loss_paise / 100).toFixed(2),
+        w.reason || "-",
+      ]);
+      exportToCsv(`Expiry_Writeoffs_${fromDate}_to_${toDate}.csv`, headers, rows);
     }
   };
 
@@ -429,6 +456,11 @@ export function ReportsView({
       id: "party_items",
       title: lang === "hi" ? "पार्टी अनुसार मदें" : "Party-wise Items",
       testId: "report-tab-party_items",
+    },
+    {
+      id: "expiry_writeoffs",
+      title: lang === "hi" ? "एक्सपायरी व नुकसान" : "Expiry & Write-Offs",
+      testId: "report-tab-expiry_writeoffs",
     },
   ];
 
@@ -1706,12 +1738,112 @@ export function ReportsView({
         </div>
       )}
 
+      {activeTab === "expiry_writeoffs" && (
+        <div data-testid="expiry-writeoffs-report" className="flex-1 min-h-0 overflow-y-auto space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="bg-rose-50 border border-rose-200 rounded-panel p-2.5">
+              <span className="text-[10px] font-bold uppercase text-rose-900 block">Expired Batches in Stock</span>
+              <div className="text-xl font-serif font-bold text-rose-950 mt-0.5">{expiredBatches.length}</div>
+            </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-panel p-2.5">
+              <span className="text-[10px] font-bold uppercase text-amber-900 block">Write-Off Entries</span>
+              <div className="text-xl font-serif font-bold text-amber-950 mt-0.5">{writeoffRows.length}</div>
+            </div>
+            <div className="bg-red-50 border border-red-200 rounded-panel p-2.5">
+              <span className="text-[10px] font-bold uppercase text-red-900 block">Est. Write-Off Loss</span>
+              <div className="text-xl font-serif font-bold text-red-950 font-mono mt-0.5">
+                {formatCurrency(writeoffRows.reduce((s, r) => s + (r.loss_paise || 0), 0))}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-surface border border-border rounded-panel overflow-hidden">
+            <div className="px-3 py-2 bg-rose-50/70 border-b border-border text-xs font-bold text-rose-900">
+              Expired Batches Currently in Stock (as of {toDate})
+            </div>
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50 border-b border-border text-[11px] text-muted uppercase">
+                <tr>
+                  <th className="py-2 px-3">Item</th>
+                  <th className="py-2 px-3">Batch No</th>
+                  <th className="py-2 px-3">Expiry</th>
+                  <th className="py-2 px-3 text-right">Available Qty</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {expiredBatches.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-4 text-center text-muted">No expired batches in stock.</td>
+                  </tr>
+                ) : (
+                  expiredBatches.map((b, i) => (
+                    <tr key={`${b.item_id}-${b.batch_no}-${i}`}>
+                      <td className="py-2 px-3 font-semibold">{b.item_name}</td>
+                      <td className="py-2 px-3 font-mono font-bold text-rose-800">{b.batch_no}</td>
+                      <td className="py-2 px-3 font-mono">{b.expiry || "-"}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold">
+                        {(b.qty_base / 1000).toFixed(2)} {b.base_unit}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="bg-surface border border-border rounded-panel overflow-hidden">
+            <div className="px-3 py-2 bg-slate-50 border-b border-border text-xs font-bold text-ink">
+              Expiry Write-Off Loss Register
+            </div>
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50 border-b border-border text-[11px] text-muted uppercase">
+                <tr>
+                  <th className="py-2 px-3">Write-Off No</th>
+                  <th className="py-2 px-3">Date</th>
+                  <th className="py-2 px-3">Item</th>
+                  <th className="py-2 px-3">Batch / Expiry</th>
+                  <th className="py-2 px-3 text-right">Qty</th>
+                  <th className="py-2 px-3 text-right">Est. Loss</th>
+                  <th className="py-2 px-3">Reason</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {writeoffRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-4 text-center text-muted">No write-offs recorded in this period.</td>
+                  </tr>
+                ) : (
+                  writeoffRows.map((w) => (
+                    <tr key={w.writeoff_no}>
+                      <td className="py-2 px-3 font-mono font-bold">{w.writeoff_no}</td>
+                      <td className="py-2 px-3 font-mono">{w.date}</td>
+                      <td className="py-2 px-3 font-semibold">{w.item_name}</td>
+                      <td className="py-2 px-3 font-mono text-[11px]">
+                        {w.batch_no || "-"} {w.expiry ? `(${w.expiry})` : ""}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono">
+                        {(w.qty / 1000).toFixed(2)} {w.unit}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-rose-800">
+                        {formatCurrency(w.loss_paise)}
+                      </td>
+                      <td className="py-2 px-3 text-muted">{w.reason || "-"}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* =========================================================================
           ORIGINAL 5 TABS: sales_reg, purchase_reg, gst_summary, hsn_summary, profit_report
           ========================================================================= */}
       {activeTab !== "sales_gst_mode" &&
         activeTab !== "item_parties" &&
-        activeTab !== "party_items" && (
+        activeTab !== "party_items" &&
+        activeTab !== "expiry_writeoffs" && (
           <>
             {/* 3. KPI Strip: 4 Vibrant Cards with Light Gradient */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-shrink-0">

@@ -114,6 +114,10 @@ export const BillA4: React.FC<BillA4Props> = ({
                     <div className="inline-block border-2 border-slate-900 bg-slate-900 text-white font-black text-xs uppercase px-2.5 py-1 rounded tracking-wider shadow-sm">
                       {isWithoutTax
                         ? "BILL / CASH MEMO"
+                        : invoice.billType === "CREDIT NOTE"
+                        ? "CREDIT NOTE"
+                        : invoice.billType === "DEBIT NOTE"
+                        ? "DEBIT NOTE"
                         : invoice.billType === "TAX INVOICE"
                         ? "TAX INVOICE"
                         : isBillOfSupply
@@ -267,6 +271,13 @@ export const BillA4: React.FC<BillA4Props> = ({
                         </td>
                         <td className="py-1 px-2.5 border-r border-slate-300 break-words">
                           <span className="font-bold text-slate-900">{item.name}</span>
+                          {(item.batchNo || item.expiry) && (
+                            <div className="text-[9.5px] font-mono text-slate-500 leading-tight">
+                              {item.batchNo ? `Batch: ${item.batchNo}` : ""}
+                              {item.batchNo && item.expiry ? " • " : ""}
+                              {item.expiry ? `Exp: ${item.expiry}` : ""}
+                            </div>
+                          )}
                         </td>
                         {cols.hsn && !isBillOfSupply && !isWithoutTax && (
                           <td className="py-1 px-2 border-r border-slate-300 text-center font-mono text-slate-700">

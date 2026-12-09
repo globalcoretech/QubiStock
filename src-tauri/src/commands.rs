@@ -1301,6 +1301,10 @@ pub struct InvoicePrintLine {
     pub gst_rate: Option<i64>,
     pub gst_amount: i64,// paise
     pub total: i64,    // paise
+    #[serde(default)]
+    pub batch_no: Option<String>,
+    #[serde(default)]
+    pub expiry: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1328,6 +1332,12 @@ pub struct InvoicePrintDetails {
     pub supplier_invoice_date: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    #[serde(default)]
+    pub voucher_kind: Option<String>,
+    #[serde(default)]
+    pub original_invoice_no: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
     pub lines: Vec<InvoicePrintLine>,
 }
 
@@ -1375,9 +1385,12 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
             "SELECT COALESCE(i.name, 'Item'), sl.qty, sl.unit, sl.rate, sl.taxable, (COALESCE(sl.cgst, 0) + COALESCE(sl.sgst, 0) + COALESCE(sl.igst, 0)) as gst_amt,
                     COALESCE(sl.hsn, i.hsn) as line_hsn,
                     COALESCE(sl.gst_rate, i.gst_rate) as line_gst_rate,
-                    sl.item_id
+                    sl.item_id,
+                    sl.batch_no,
+                    COALESCE(sl.expiry, b.expiry) as line_expiry
              FROM sale_lines sl
              LEFT JOIN items i ON sl.item_id = i.id
+             LEFT JOIN batches b ON b.item_id = sl.item_id AND b.batch_no = sl.batch_no
              WHERE sl.invoice_no = ?1"
         ).map_err(|e| e.to_string())?;
 
@@ -1391,6 +1404,8 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
             let line_hsn: Option<String> = row.get(6)?;
             let line_gst_rate: Option<i64> = row.get(7)?;
             let item_id: i64 = row.get(8)?;
+            let batch_no: Option<String> = row.get(9)?;
+            let expiry: Option<String> = row.get(10)?;
             Ok(InvoicePrintLine {
                 item_id: Some(item_id),
                 item_name,
@@ -1402,6 +1417,8 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
                 gst_rate: line_gst_rate,
                 gst_amount: gst_amt,
                 total: taxable + gst_amt,
+                batch_no,
+                expiry,
             })
         }).map_err(|e| e.to_string())?;
 
@@ -1427,6 +1444,9 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
             supplier_invoice_no: None,
             supplier_invoice_date: None,
             status: Some(inv_status),
+            voucher_kind: Some("sale".to_string()),
+            original_invoice_no: None,
+            reason: None,
             lines,
         });
     }
@@ -1475,9 +1495,12 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
             "SELECT COALESCE(i.name, 'Item'), pl.qty, pl.unit, pl.rate, pl.taxable, (COALESCE(pl.cgst, 0) + COALESCE(pl.sgst, 0) + COALESCE(pl.igst, 0)) as gst_amt,
                     COALESCE(pl.hsn, i.hsn) as line_hsn,
                     COALESCE(pl.gst_rate, i.gst_rate) as line_gst_rate,
-                    pl.item_id
+                    pl.item_id,
+                    pl.batch_no,
+                    COALESCE(pl.expiry, b.expiry) as line_expiry
              FROM purchase_lines pl
              LEFT JOIN items i ON pl.item_id = i.id
+             LEFT JOIN batches b ON b.item_id = pl.item_id AND b.batch_no = pl.batch_no
              WHERE pl.invoice_no = ?1"
         ).map_err(|e| e.to_string())?;
 
@@ -1491,6 +1514,8 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
             let line_hsn: Option<String> = row.get(6)?;
             let line_gst_rate: Option<i64> = row.get(7)?;
             let item_id: i64 = row.get(8)?;
+            let batch_no: Option<String> = row.get(9)?;
+            let expiry: Option<String> = row.get(10)?;
             Ok(InvoicePrintLine {
                 item_id: Some(item_id),
                 item_name,
@@ -1502,6 +1527,8 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
                 gst_rate: line_gst_rate,
                 gst_amount: gst_amt,
                 total: taxable + gst_amt,
+                batch_no,
+                expiry,
             })
         }).map_err(|e| e.to_string())?;
 
@@ -1527,8 +1554,102 @@ pub fn get_invoice_details_inner(conn: &Connection, invoice_no: &str) -> Result<
             supplier_invoice_no: supp_inv_no,
             supplier_invoice_date: supp_inv_date,
             status: Some(inv_status),
+            voucher_kind: Some("purchase".to_string()),
+            original_invoice_no: None,
+            reason: None,
             lines,
         });
+    }
+
+    // Fallback: check credit_notes and debit_notes
+    for (kind, hdr_tbl, line_tbl) in [
+        ("credit_note", "credit_notes", "credit_note_lines"),
+        ("debit_note", "debit_notes", "debit_note_lines"),
+    ] {
+        let note_res = conn.query_row(
+            &format!(
+                "SELECT n.invoice_no, n.date, COALESCE(p.name, 'Party'), p.phone, p.gstin, p.village,
+                        p.address, p.state_code, n.party_id, n.total_amount, n.original_invoice_no, n.reason, COALESCE(n.status, 'active')
+                 FROM {} n
+                 LEFT JOIN parties p ON n.party_id = p.id
+                 WHERE TRIM(n.invoice_no) = ?1 COLLATE NOCASE
+                 LIMIT 1",
+                hdr_tbl
+            ),
+            rusqlite::params![clean_inv],
+            |row| Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, i64>(8)?,
+                row.get::<_, i64>(9)?,
+                row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<String>>(11)?,
+                row.get::<_, String>(12)?,
+            )),
+        );
+        if let Ok((inv_no, date, party_name, party_phone, party_gstin, party_village, party_address, party_state_code, party_id, total_amount, orig_inv, reason, status)) = note_res {
+            let godown_id: Option<i64> = conn.query_row(
+                "SELECT godown_id FROM stock_ledger WHERE ref_id = ?1 LIMIT 1",
+                rusqlite::params![&inv_no],
+                |r| r.get(0),
+            ).ok();
+            let mut stmt = conn.prepare(&format!(
+                "SELECT COALESCE(i.name, 'Item'), nl.qty, nl.unit, nl.rate, nl.taxable, (nl.cgst + nl.sgst + nl.igst) as gst_amt,
+                        COALESCE(nl.hsn, i.hsn), COALESCE(nl.gst_rate, i.gst_rate), nl.item_id, nl.batch_no, COALESCE(nl.expiry, b.expiry)
+                 FROM {} nl
+                 LEFT JOIN items i ON nl.item_id = i.id
+                 LEFT JOIN batches b ON b.item_id = nl.item_id AND b.batch_no = nl.batch_no
+                 WHERE nl.invoice_no = ?1",
+                line_tbl
+            )).map_err(|e| e.to_string())?;
+            let line_rows = stmt.query_map(rusqlite::params![&inv_no], |row| {
+                let taxable: i64 = row.get(4)?;
+                let gst_amt: i64 = row.get(5)?;
+                Ok(InvoicePrintLine {
+                    item_id: Some(row.get(8)?),
+                    item_name: row.get(0)?,
+                    hsn: row.get(6)?,
+                    qty: row.get(1)?,
+                    unit: row.get(2)?,
+                    rate: row.get(3)?,
+                    taxable,
+                    gst_rate: row.get(7)?,
+                    gst_amount: gst_amt,
+                    total: taxable + gst_amt,
+                    batch_no: row.get(9)?,
+                    expiry: row.get(10)?,
+                })
+            }).map_err(|e| e.to_string())?;
+            let lines: Vec<InvoicePrintLine> = line_rows.flatten().collect();
+            return Ok(InvoicePrintDetails {
+                invoice_no: inv_no,
+                date,
+                party_name,
+                party_id: Some(party_id),
+                godown_id,
+                party_phone,
+                party_gstin,
+                party_village,
+                party_address,
+                party_state_code,
+                payment_mode: "adjustment".to_string(),
+                paid_amount: total_amount,
+                total_amount,
+                supplier_invoice_no: orig_inv.clone(),
+                supplier_invoice_date: None,
+                status: Some(status),
+                voucher_kind: Some(kind.to_string()),
+                original_invoice_no: orig_inv,
+                reason,
+                lines,
+            });
+        }
     }
 
     Err(format!("Invoice '{}' not found", invoice_no))
@@ -4026,14 +4147,20 @@ pub fn get_next_bill_number_inner(
     prefix: Option<&str>,
 ) -> Result<String, String> {
     let fy = calculate_financial_year(date_str)?;
+    let (default_prefix, table, col) = match bill_type {
+        "purchase" => ("PUR", "purchases", "invoice_no"),
+        "credit_note" => ("CN", "credit_notes", "invoice_no"),
+        "debit_note" => ("DN", "debit_notes", "invoice_no"),
+        "writeoff" | "expiry_writeoff" => ("EXP", "stock_writeoffs", "writeoff_no"),
+        _ => ("KK", "sales", "invoice_no"),
+    };
     let clean_prefix = prefix
         .map(|p| p.trim())
         .filter(|p| !p.is_empty())
-        .unwrap_or(if bill_type == "purchase" { "PUR" } else { "KK" });
+        .unwrap_or(default_prefix);
 
     let pattern = format!("{}/{}/%", clean_prefix, fy);
-    let table = if bill_type == "purchase" { "purchases" } else { "sales" };
-    let query = format!("SELECT invoice_no FROM {} WHERE invoice_no LIKE ?1", table);
+    let query = format!("SELECT {} FROM {} WHERE {} LIKE ?1", col, table, col);
 
     let mut stmt = conn.prepare(&query).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([&pattern], |row| row.get::<_, String>(0)).map_err(|e| e.to_string())?;
@@ -6298,6 +6425,213 @@ pub fn get_daybook_payments_cmd(
         }
     }
     Ok(list)
+}
+
+#[command]
+pub fn get_item_batches_cmd(
+    app: AppHandle,
+    item_id: i64,
+    godown_id: i64,
+    as_of_date: Option<String>,
+) -> Result<Vec<crate::inventory::ItemBatchInfo>, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_item_batches_cmd")?;
+    let date_str = as_of_date
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+    crate::inventory::get_item_batches_inner(&conn, item_id, godown_id, &date_str)
+}
+
+#[command]
+pub fn get_expired_batches_cmd(
+    app: AppHandle,
+    as_of_date: Option<String>,
+    godown_id: Option<i64>,
+) -> Result<Vec<crate::inventory::ItemBatchInfo>, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_expired_batches_cmd")?;
+    let date_str = as_of_date
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+    crate::inventory::get_expired_batches_inner(&conn, &date_str, godown_id)
+}
+
+#[command]
+pub fn save_credit_note_cmd(
+    app: AppHandle,
+    payload: crate::invoice::NotePayload,
+) -> Result<String, String> {
+    let mut conn = get_conn(&app)?;
+    let user_opt = check_permission_for_command(&app, &conn, "save_credit_note_cmd")?;
+    let uname = user_opt.map(|u| u.name);
+    crate::invoice::save_credit_note_inner(&mut conn, payload, uname.as_deref())
+}
+
+#[command]
+pub fn save_debit_note_cmd(
+    app: AppHandle,
+    payload: crate::invoice::NotePayload,
+) -> Result<String, String> {
+    let mut conn = get_conn(&app)?;
+    let user_opt = check_permission_for_command(&app, &conn, "save_debit_note_cmd")?;
+    let uname = user_opt.map(|u| u.name);
+    crate::invoice::save_debit_note_inner(&mut conn, payload, uname.as_deref())
+}
+
+#[command]
+pub fn save_expiry_writeoff_cmd(
+    app: AppHandle,
+    payload: crate::invoice::ExpiryWriteOffPayload,
+) -> Result<String, String> {
+    let mut conn = get_conn(&app)?;
+    let user_opt = check_permission_for_command(&app, &conn, "save_expiry_writeoff_cmd")?;
+    let uname = user_opt.map(|u| u.name);
+    crate::invoice::save_expiry_writeoff_inner(&mut conn, payload, uname.as_deref())
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DayBookPosVoucherEntry {
+    pub kind: String, // "credit_note" | "debit_note" | "writeoff"
+    pub ref_no: String,
+    pub date: String,
+    pub party_name: String,
+    pub original_invoice_no: Option<String>,
+    pub reason: Option<String>,
+    pub amount_paise: i64,
+}
+
+pub fn get_daybook_pos_vouchers_inner(
+    conn: &Connection,
+    from_date: &str,
+    to_date: &str,
+) -> Result<Vec<DayBookPosVoucherEntry>, String> {
+    let mut list = Vec::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT 'credit_note' as kind, cn.invoice_no, cn.date, COALESCE(p.name, 'Customer'),
+                    cn.original_invoice_no, cn.reason, cn.total_amount
+             FROM credit_notes cn
+             LEFT JOIN parties p ON p.id = cn.party_id
+             WHERE COALESCE(cn.status, 'active') <> 'cancelled'
+               AND cn.date >= ?1 AND cn.date <= ?2
+             UNION ALL
+             SELECT 'debit_note' as kind, dn.invoice_no, dn.date, COALESCE(p.name, 'Supplier'),
+                    dn.original_invoice_no, dn.reason, dn.total_amount
+             FROM debit_notes dn
+             LEFT JOIN parties p ON p.id = dn.party_id
+             WHERE COALESCE(dn.status, 'active') <> 'cancelled'
+               AND dn.date >= ?1 AND dn.date <= ?2
+             UNION ALL
+             SELECT 'writeoff' as kind, w.writeoff_no, w.date,
+                    COALESCE(i.name, 'Item') || CASE WHEN w.batch_no IS NOT NULL THEN ' [' || w.batch_no || ']' ELSE '' END,
+                    NULL, w.reason,
+                    CAST((w.qty * COALESCE(b.cost_per_base_unit, 0)) / 1000 AS INTEGER)
+             FROM stock_writeoffs w
+             LEFT JOIN items i ON i.id = w.item_id
+             LEFT JOIN batches b ON b.item_id = w.item_id AND b.batch_no = w.batch_no
+             WHERE COALESCE(w.status, 'active') <> 'cancelled'
+               AND w.date >= ?1 AND w.date <= ?2
+             ORDER BY 3 DESC, 2 DESC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(rusqlite::params![from_date, to_date], |row| {
+            Ok(DayBookPosVoucherEntry {
+                kind: row.get(0)?,
+                ref_no: row.get(1)?,
+                date: row.get(2)?,
+                party_name: row.get(3)?,
+                original_invoice_no: row.get(4)?,
+                reason: row.get(5)?,
+                amount_paise: row.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    for r in rows.flatten() {
+        list.push(r);
+    }
+    Ok(list)
+}
+
+#[command]
+pub fn get_daybook_pos_vouchers_cmd(
+    app: AppHandle,
+    from_date: String,
+    to_date: String,
+) -> Result<Vec<DayBookPosVoucherEntry>, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_daybook_pos_vouchers_cmd")?;
+    get_daybook_pos_vouchers_inner(&conn, &from_date, &to_date)
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ExpiryWriteoffReportRow {
+    pub writeoff_no: String,
+    pub date: String,
+    pub item_name: String,
+    pub godown_name: String,
+    pub batch_no: Option<String>,
+    pub expiry: Option<String>,
+    pub qty: i64,
+    pub unit: String,
+    pub loss_paise: i64,
+    pub reason: Option<String>,
+}
+
+pub fn get_expiry_writeoff_report_inner(
+    conn: &Connection,
+    from_date: &str,
+    to_date: &str,
+) -> Result<Vec<ExpiryWriteoffReportRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT w.writeoff_no, w.date, COALESCE(i.name, 'Item'), COALESCE(g.name, 'Main'),
+                    w.batch_no, COALESCE(w.expiry, b.expiry), w.qty, w.unit,
+                    CAST((w.qty * COALESCE(b.cost_per_base_unit, 0)) / 1000 AS INTEGER),
+                    w.reason
+             FROM stock_writeoffs w
+             LEFT JOIN items i ON i.id = w.item_id
+             LEFT JOIN godowns g ON g.id = w.godown_id
+             LEFT JOIN batches b ON b.item_id = w.item_id AND b.batch_no = w.batch_no
+             WHERE COALESCE(w.status, 'active') <> 'cancelled'
+               AND w.date >= ?1 AND w.date <= ?2
+             ORDER BY w.date DESC, w.writeoff_no DESC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(rusqlite::params![from_date, to_date], |row| {
+            Ok(ExpiryWriteoffReportRow {
+                writeoff_no: row.get(0)?,
+                date: row.get(1)?,
+                item_name: row.get(2)?,
+                godown_name: row.get(3)?,
+                batch_no: row.get(4)?,
+                expiry: row.get(5)?,
+                qty: row.get(6)?,
+                unit: row.get(7)?,
+                loss_paise: row.get(8)?,
+                reason: row.get(9)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(rows.flatten().collect())
+}
+
+#[command]
+pub fn get_expiry_writeoff_report_cmd(
+    app: AppHandle,
+    from_date: String,
+    to_date: String,
+) -> Result<Vec<ExpiryWriteoffReportRow>, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_expiry_writeoff_report_cmd")?;
+    get_expiry_writeoff_report_inner(&conn, &from_date, &to_date)
 }
 
 

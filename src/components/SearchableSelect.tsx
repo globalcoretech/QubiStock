@@ -139,7 +139,10 @@ export function SearchableSelect({
       e.preventDefault();
       e.stopPropagation();
       if (filteredOptions.length > 0 && highlightedIndex < filteredOptions.length) {
-        handleSelect(filteredOptions[highlightedIndex].value);
+        const chosen = filteredOptions[highlightedIndex];
+        if (!chosen.disabled) {
+          handleSelect(chosen.value);
+        }
       } else if (onCreateNew && searchTerm.trim()) {
         const q = searchTerm.trim();
         setIsOpen(false);
@@ -278,17 +281,24 @@ export function SearchableSelect({
                   return (
                     <div
                       key={opt.value}
+                      aria-disabled={opt.disabled ? "true" : undefined}
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        handleSelect(opt.value);
+                        if (!opt.disabled) {
+                          handleSelect(opt.value);
+                        }
                       }}
                       onMouseEnter={() => setHighlightedIndex(idx)}
-                      className={`px-3.5 py-2.5 cursor-pointer text-sm flex items-center justify-between transition-colors ${
-                        isHighlighted
-                          ? "bg-emerald-600 text-white font-semibold"
+                      className={`px-3.5 py-2.5 text-sm flex items-center justify-between transition-colors ${
+                        opt.disabled
+                          ? isHighlighted
+                            ? "bg-red-100 text-red-800 cursor-not-allowed"
+                            : "bg-red-50/50 text-red-600 opacity-75 cursor-not-allowed"
+                          : isHighlighted
+                          ? "bg-emerald-600 text-white font-semibold cursor-pointer"
                           : isSelected
-                          ? "bg-emerald-50 text-emerald-800 font-medium"
-                          : "text-slate-700 hover:bg-slate-100"
+                          ? "bg-emerald-50 text-emerald-800 font-medium cursor-pointer"
+                          : "text-slate-700 hover:bg-slate-100 cursor-pointer"
                       }`}
                     >
                       <div className="truncate pr-2">
@@ -297,7 +307,9 @@ export function SearchableSelect({
                           {opt.badge && (
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                                isHighlighted
+                                opt.badgeColor
+                                  ? opt.badgeColor
+                                  : isHighlighted
                                   ? "bg-emerald-700 text-emerald-100"
                                   : "bg-slate-100 text-slate-600"
                               }`}

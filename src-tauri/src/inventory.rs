@@ -1,4 +1,18 @@
 use rusqlite::{Connection, Result, params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ItemBatchInfo {
+    pub item_id: i64,
+    pub item_name: String,
+    pub base_unit: String,
+    pub godown_id: i64,
+    pub batch_no: String,
+    pub expiry: Option<String>,
+    pub qty_base: i64,
+    pub cost_per_base_unit: i64,
+    pub is_expired: bool,
+}
 
 // 1. Multi-unit conversion to base unit
 pub fn get_qty_in_base_unit(conn: &Connection, item_id: i64, qty_milli: i64, unit_name: &str) -> Result<i64> {
@@ -141,4 +155,173 @@ pub fn calculate_weighted_average_cost(conn: &Connection, item_id: i64) -> Resul
     // Return cost in paise per 1 whole base unit
     // total_value / (total_base_qty_milli / 1000.0) -> total_value * 1000 / total_base_qty_milli
     Ok((total_value * 1000) / total_base_qty_milli)
+}
+
+pub fn upsert_batch(
+    conn: &Connection,
+    item_id: i64,
+    batch_no: &str,
+    expiry: Option<&str>,
+    cost_per_base_unit: i64,
+) -> Result<()> {
+    let clean_batch = batch_no.trim();
+    if clean_batch.is_empty() {
+        return Ok(());
+    }
+    let clean_expiry = expiry.map(|s| s.trim()).filter(|s| !s.is_empty());
+    conn.execute(
+        "INSERT INTO batches (item_id, batch_no, expiry, cost_per_base_unit)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(item_id, batch_no) DO UPDATE SET
+           expiry = COALESCE(excluded.expiry, batches.expiry),
+           cost_per_base_unit = CASE WHEN excluded.cost_per_base_unit > 0 THEN excluded.cost_per_base_unit ELSE batches.cost_per_base_unit END",
+        params![item_id, clean_batch, clean_expiry, cost_per_base_unit],
+    )?;
+    Ok(())
+}
+
+pub fn get_batch_available_stock(
+    conn: &Connection,
+    item_id: i64,
+    godown_id: i64,
+    batch_no: &str,
+) -> Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(qty_base), 0) FROM stock_ledger WHERE item_id = ?1 AND godown_id = ?2 AND batch = ?3",
+        params![item_id, godown_id, batch_no.trim()],
+        |row| row.get(0),
+    )
+}
+
+pub fn get_batch_expiry(
+    conn: &Connection,
+    item_id: i64,
+    batch_no: &str,
+) -> Result<Option<String>> {
+    let exp: Option<Option<String>> = conn
+        .query_row(
+            "SELECT expiry FROM batches WHERE item_id = ?1 AND batch_no = ?2",
+            params![item_id, batch_no.trim()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(exp.flatten().filter(|s| !s.trim().is_empty()))
+}
+
+/// Returns batches with positive stock in the given godown, sorted FEFO:
+/// 1) non-expired batches with earliest expiry first (undated after dated)
+/// 2) expired batches last (earliest expiry first)
+pub fn get_item_batches_inner(
+    conn: &Connection,
+    item_id: i64,
+    godown_id: i64,
+    as_of_date: &str,
+) -> std::result::Result<Vec<ItemBatchInfo>, String> {
+    let clean_date = as_of_date.trim();
+    let mut stmt = conn
+        .prepare(
+            "SELECT sl.item_id, i.name, i.base_unit, sl.godown_id, sl.batch,
+                    b.expiry, SUM(sl.qty_base) AS qty_base, COALESCE(b.cost_per_base_unit, 0)
+             FROM stock_ledger sl
+             JOIN items i ON i.id = sl.item_id
+             LEFT JOIN batches b ON b.item_id = sl.item_id AND b.batch_no = sl.batch
+             WHERE sl.item_id = ?1 AND sl.godown_id = ?2
+               AND sl.batch IS NOT NULL AND TRIM(sl.batch) <> ''
+             GROUP BY sl.batch
+             HAVING SUM(sl.qty_base) > 0",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(params![item_id, godown_id], |row| {
+            let expiry: Option<String> = row.get(5)?;
+            let clean_exp = expiry.filter(|s| !s.trim().is_empty());
+            let is_expired = clean_exp
+                .as_deref()
+                .map(|e| e.trim() < clean_date)
+                .unwrap_or(false);
+            Ok(ItemBatchInfo {
+                item_id: row.get(0)?,
+                item_name: row.get(1)?,
+                base_unit: row.get(2)?,
+                godown_id: row.get(3)?,
+                batch_no: row.get(4)?,
+                expiry: clean_exp,
+                qty_base: row.get(6)?,
+                cost_per_base_unit: row.get(7)?,
+                is_expired,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut list: Vec<ItemBatchInfo> = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    list.sort_by(|a, b| {
+        a.is_expired
+            .cmp(&b.is_expired)
+            .then_with(|| match (&a.expiry, &b.expiry) {
+                (Some(ea), Some(eb)) => ea.cmp(eb),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| a.batch_no.cmp(&b.batch_no))
+    });
+    Ok(list)
+}
+
+pub fn get_expired_batches_inner(
+    conn: &Connection,
+    as_of_date: &str,
+    godown_id: Option<i64>,
+) -> std::result::Result<Vec<ItemBatchInfo>, String> {
+    let clean_date = as_of_date.trim();
+    let sql = if godown_id.is_some() {
+        "SELECT sl.item_id, i.name, i.base_unit, sl.godown_id, sl.batch,
+                b.expiry, SUM(sl.qty_base) AS qty_base, COALESCE(b.cost_per_base_unit, 0)
+         FROM stock_ledger sl
+         JOIN items i ON i.id = sl.item_id
+         JOIN batches b ON b.item_id = sl.item_id AND b.batch_no = sl.batch
+         WHERE sl.batch IS NOT NULL AND TRIM(sl.batch) <> ''
+           AND b.expiry IS NOT NULL AND TRIM(b.expiry) <> ''
+           AND b.expiry < ?1
+           AND sl.godown_id = ?2
+         GROUP BY sl.item_id, sl.godown_id, sl.batch
+         HAVING SUM(sl.qty_base) > 0
+         ORDER BY b.expiry ASC, i.name ASC, sl.batch ASC"
+    } else {
+        "SELECT sl.item_id, i.name, i.base_unit, sl.godown_id, sl.batch,
+                b.expiry, SUM(sl.qty_base) AS qty_base, COALESCE(b.cost_per_base_unit, 0)
+         FROM stock_ledger sl
+         JOIN items i ON i.id = sl.item_id
+         JOIN batches b ON b.item_id = sl.item_id AND b.batch_no = sl.batch
+         WHERE sl.batch IS NOT NULL AND TRIM(sl.batch) <> ''
+           AND b.expiry IS NOT NULL AND TRIM(b.expiry) <> ''
+           AND b.expiry < ?1
+         GROUP BY sl.item_id, sl.godown_id, sl.batch
+         HAVING SUM(sl.qty_base) > 0
+         ORDER BY b.expiry ASC, i.name ASC, sl.batch ASC"
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let map_row = |row: &rusqlite::Row| {
+        Ok(ItemBatchInfo {
+            item_id: row.get(0)?,
+            item_name: row.get(1)?,
+            base_unit: row.get(2)?,
+            godown_id: row.get(3)?,
+            batch_no: row.get(4)?,
+            expiry: row.get(5)?,
+            qty_base: row.get(6)?,
+            cost_per_base_unit: row.get(7)?,
+            is_expired: true,
+        })
+    };
+
+    let rows = if let Some(gid) = godown_id {
+        stmt.query_map(params![clean_date, gid], map_row).map_err(|e| e.to_string())?
+    } else {
+        stmt.query_map(params![clean_date], map_row).map_err(|e| e.to_string())?
+    };
+
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }

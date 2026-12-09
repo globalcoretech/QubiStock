@@ -560,4 +560,339 @@ describe("TransactionView Keyboard-First Navigation", () => {
 
     vi.useRealTimers();
   });
+
+  it("POS Mode Switching: F8, F9, Ctrl+F8, Ctrl+F9, Ctrl+E switch modes cleanly", async () => {
+    vi.useFakeTimers();
+    const t = translations["en"];
+
+    await act(async () => {
+      root.render(
+        <TransactionView
+          type="sale"
+          isActive={true}
+          refreshTrigger={0}
+          onPrintInvoice={vi.fn()}
+          t={t}
+          lang="en"
+        />
+      );
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+    });
+
+    expect(document.querySelector('[data-testid="pos-voucher-mode-bar"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Create Bill (Sale)");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F9", bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("Purchase Entry (In)");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F8", ctrlKey: true, bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("Credit Note (Sale Return)");
+    expect(document.getElementById("note-original-inv")).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F9", ctrlKey: true, bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("Debit Note (Purchase Return)");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("Expiry / Damage Write-Off");
+    expect(document.querySelector('[data-testid="load-expired-batches-btn"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F8", bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("Create Bill (Sale)");
+
+    vi.useRealTimers();
+  });
+
+  it("Purchase Batch + Expiry Enter chain and Ctrl+S save payload", async () => {
+    vi.useFakeTimers();
+    const t = translations["en"];
+
+    await act(async () => {
+      root.render(
+        <TransactionView
+          type="purchase"
+          isActive={true}
+          refreshTrigger={0}
+          onPrintInvoice={vi.fn()}
+          t={t}
+          lang="en"
+        />
+      );
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+    });
+
+    // Select Supplier (id=2)
+    const partyInput = document.getElementById("purchase-party-trigger") as HTMLInputElement;
+    await act(async () => {
+      partyInput.focus();
+      partyInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      vi.advanceTimersByTime(60);
+    });
+    await act(async () => {
+      partyInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      vi.advanceTimersByTime(100);
+    });
+
+    // Supplier Invoice No
+    const suppInv = document.getElementById("purchase-supplier-inv") as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(suppInv, "SUPP-BATCH-01");
+      suppInv.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Select Item 0
+    const item0 = document.getElementById("purchase-row-item-0") as HTMLInputElement;
+    await act(async () => {
+      item0.focus();
+      item0.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      vi.advanceTimersByTime(60);
+    });
+    await act(async () => {
+      item0.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      vi.advanceTimersByTime(100);
+    });
+
+    // Should focus Batch No
+    const batchEl = document.querySelector('[data-row-batch="0"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(batchEl);
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(batchEl, "B-2026-X");
+      batchEl.dispatchEvent(new Event("input", { bubbles: true }));
+      batchEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    // Should focus Expiry
+    const expEl = document.querySelector('[data-row-expiry="0"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(expEl);
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(expEl, "2027-08-15");
+      expEl.dispatchEvent(new Event("input", { bubbles: true }));
+      expEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    // Should focus Qty -> Rate
+    const qtyEl = document.querySelector('[data-row-qty="0"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(qtyEl);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(qtyEl, "5");
+      qtyEl.dispatchEvent(new Event("input", { bubbles: true }));
+      qtyEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    const rateEl = document.querySelector('[data-row-rate="0"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(rateEl);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(rateEl, "200");
+      rateEl.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Ctrl+S opens confirm modal, Enter saves with batch_no & expiry
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true }));
+    });
+    expect(document.querySelector('[data-testid="transaction-confirm-modal"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const saveCall = mockInvoke.mock.calls.find(([cmd]) => cmd === "save_invoice_cmd");
+    expect(saveCall).toBeDefined();
+    const sentPayload = (saveCall![1] as any).payload;
+    expect(sentPayload.lines[0].batch_no).toBe("B-2026-X");
+    expect(sentPayload.lines[0].expiry).toBe("2027-08-15");
+
+    vi.useRealTimers();
+  });
+
+  it("Sale Batch Picker: auto-selects first non-expired FEFO batch and disables expired batches", async () => {
+    vi.useFakeTimers();
+    const t = translations["en"];
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_items_cmd") {
+        return [{ id: 10, name: "Urea", category: "Fertilizer", hsn: "3102", gst_rate: 5000, base_unit: "bag" }];
+      }
+      if (cmd === "get_godowns_cmd") return [{ id: 1, name: "Main Godown" }];
+      if (cmd === "get_parties_cmd") {
+        return [{ id: 1, name: "Cash Sale (Walk-in)", party_type: "customer", category: "unregistered" }];
+      }
+      if (cmd === "get_next_bill_number_cmd") return "KK/26-27/0001";
+      if (cmd === "get_available_stock_cmd") return 20_000;
+      if (cmd === "get_last_rates_cmd") return { last_sale: { rate: 30000 } };
+      if (cmd === "get_item_batches_cmd") {
+        return [
+          {
+            item_id: 10,
+            item_name: "Urea",
+            base_unit: "bag",
+            godown_id: 1,
+            batch_no: "B-FRESH",
+            expiry: "2027-06-30",
+            qty_base: 10_000,
+            cost_per_base_unit: 25_000,
+            is_expired: false,
+          },
+          {
+            item_id: 10,
+            item_name: "Urea",
+            base_unit: "bag",
+            godown_id: 1,
+            batch_no: "B-EXPIRED",
+            expiry: "2025-01-01",
+            qty_base: 10_000,
+            cost_per_base_unit: 25_000,
+            is_expired: true,
+          },
+        ];
+      }
+      return null;
+    });
+
+    await act(async () => {
+      root.render(
+        <TransactionView
+          type="sale"
+          isActive={true}
+          settings={{ shopName: "Test", gstin: "23AAAAA0000A1Z5", isGstRegistered: true } as any}
+          refreshTrigger={0}
+          onPrintInvoice={vi.fn()}
+          t={t}
+          lang="en"
+        />
+      );
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+    });
+
+    // Select item
+    const item0 = document.getElementById("sale-row-item-0") as HTMLInputElement;
+    await act(async () => {
+      item0.focus();
+      item0.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      vi.advanceTimersByTime(60);
+    });
+    await act(async () => {
+      item0.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+      vi.advanceTimersByTime(100);
+    });
+
+    // Auto-selected non-expired batch B-FRESH
+    const batchTrigger = document.getElementById("sale-row-batch-0") as HTMLInputElement;
+    expect(batchTrigger.value).toBe("B-FRESH");
+
+    // Opening batch dropdown shows B-EXPIRED as disabled with EXPIRED badge
+    await act(async () => {
+      batchTrigger.focus();
+      batchTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      vi.advanceTimersByTime(60);
+    });
+    const disabledOpt = document.querySelector('[data-testid="searchable-select-dropdown"] [aria-disabled="true"]');
+    expect(disabledOpt).not.toBeNull();
+    expect(disabledOpt?.textContent).toContain("B-EXPIRED");
+    expect(disabledOpt?.textContent).toContain("EXPIRED");
+
+    vi.useRealTimers();
+  });
+
+  it("Credit Note (Ctrl+F8) and Expiry Write-Off (Ctrl+E + Alt+L) save cleanly", async () => {
+    vi.useFakeTimers();
+    const t = translations["en"];
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_items_cmd") {
+        return [{ id: 10, name: "Urea", category: "Fertilizer", hsn: "3102", gst_rate: 5000, base_unit: "bag" }];
+      }
+      if (cmd === "get_godowns_cmd") return [{ id: 1, name: "Main Godown" }];
+      if (cmd === "get_parties_cmd") {
+        return [{ id: 1, name: "Cash Sale (Walk-in)", party_type: "customer", category: "unregistered" }];
+      }
+      if (cmd === "get_next_bill_number_cmd") return "EXP/26-27/0001";
+      if (cmd === "get_expired_batches_cmd") {
+        return [
+          {
+            item_id: 10,
+            item_name: "Urea",
+            base_unit: "bag",
+            godown_id: 1,
+            batch_no: "B-OLD-01",
+            expiry: "2025-12-31",
+            qty_base: 4_000,
+            cost_per_base_unit: 20_000,
+            is_expired: true,
+          },
+        ];
+      }
+      if (cmd === "save_expiry_writeoff_cmd") return "EXP/26-27/0001";
+      return null;
+    });
+
+    await act(async () => {
+      root.render(
+        <TransactionView
+          type="sale"
+          isActive={true}
+          refreshTrigger={0}
+          onPrintInvoice={vi.fn()}
+          t={t}
+          lang="en"
+        />
+      );
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+    });
+
+    // Switch to Expiry Write-Off via Ctrl+E
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true }));
+      vi.advanceTimersByTime(60);
+    });
+
+    // Alt+L loads expired batches
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", altKey: true, bubbles: true }));
+      await Promise.resolve();
+      vi.advanceTimersByTime(60);
+    });
+    expect(mockInvoke).toHaveBeenCalledWith("get_expired_batches_cmd", expect.anything());
+    const qtyEl = document.querySelector('[data-row-qty="0"]') as HTMLInputElement;
+    expect(qtyEl.value).toBe("4");
+
+    // Ctrl+Enter -> Confirm -> Enter saves Expiry Write-Off
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    });
+    expect(document.querySelector('[data-testid="transaction-confirm-modal"]')).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(mockInvoke).toHaveBeenCalledWith("save_expiry_writeoff_cmd", expect.anything());
+    vi.useRealTimers();
+  });
 });

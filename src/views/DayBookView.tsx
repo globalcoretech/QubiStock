@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppSettings, RegisterReport, View } from "../types";
+import { AppSettings, RegisterReport, View, DayBookPosVoucherEntry } from "../types";
 import { Translations, Language } from "../i18n";
 import { formatCurrency } from "../utils/formatters";
 import { localTodayIso } from "../utils/dateUtils";
@@ -36,7 +36,7 @@ export interface DayBookPaymentEntry {
 
 export interface UnifiedDayBookRow {
   key: string;
-  kind: "sale" | "purchase" | "receipt" | "payment";
+  kind: "sale" | "purchase" | "receipt" | "payment" | "credit_note" | "debit_note" | "writeoff";
   date: string;
   refNo: string;
   partyName: string;
@@ -56,7 +56,7 @@ export interface DayBookViewProps {
   lang: Language;
 }
 
-type FilterType = "all" | "sale" | "purchase" | "receipt" | "payment";
+type FilterType = "all" | "sale" | "purchase" | "receipt" | "payment" | "credit_note" | "debit_note" | "writeoff";
 
 export const DayBookView: React.FC<DayBookViewProps> = ({
   settings,
@@ -77,13 +77,14 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
   const [salesEntries, setSalesEntries] = useState<RegisterReport["entries"]>([]);
   const [purchaseEntries, setPurchaseEntries] = useState<RegisterReport["entries"]>([]);
   const [paymentEntries, setPaymentEntries] = useState<DayBookPaymentEntry[]>([]);
+  const [posVouchers, setPosVouchers] = useState<DayBookPosVoucherEntry[]>([]);
 
   const loadDayBook = async () => {
     setLoading(true);
     setError(null);
     try {
       const shopState = settings.stateCode || "23";
-      const [salesRes, purchaseRes, payRes] = await Promise.all([
+      const [salesRes, purchaseRes, payRes, posRes] = await Promise.all([
         invoke<RegisterReport>("get_sales_register_cmd", {
           fromDate,
           toDate,
@@ -98,11 +99,16 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
           fromDate,
           toDate,
         }).catch(() => [] as DayBookPaymentEntry[]),
+        invoke<DayBookPosVoucherEntry[]>("get_daybook_pos_vouchers_cmd", {
+          fromDate,
+          toDate,
+        }).catch(() => [] as DayBookPosVoucherEntry[]),
       ]);
 
       setSalesEntries(salesRes?.entries || []);
       setPurchaseEntries(purchaseRes?.entries || []);
       setPaymentEntries(payRes || []);
+      setPosVouchers(posRes || []);
     } catch (err: any) {
       console.error("DayBook load failed:", err);
       setError(typeof err === "string" ? err : err?.message || "Day Book लोड करने में त्रुटि");
@@ -192,11 +198,27 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
       });
     }
 
+    for (const v of posVouchers) {
+      list.push({
+        key: `${v.kind}-${v.ref_no}`,
+        kind: v.kind,
+        date: v.date,
+        refNo: v.ref_no,
+        partyName: v.party_name,
+        paymentMode: v.kind === "writeoff" ? "writeoff" : "adjustment",
+        amountPaise: v.amount_paise,
+        paidPaise: 0,
+        remark: v.original_invoice_no
+          ? `Orig: ${v.original_invoice_no}${v.reason ? ` • ${v.reason}` : ""}`
+          : v.reason,
+      });
+    }
+
     return list.sort((a, b) => {
       if (b.date !== a.date) return b.date.localeCompare(a.date);
       return b.refNo.localeCompare(a.refNo);
     });
-  }, [salesEntries, purchaseEntries, paymentEntries]);
+  }, [salesEntries, purchaseEntries, paymentEntries, posVouchers]);
 
   const totals = useMemo(() => {
     let saleTotal = 0;
@@ -227,6 +249,9 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
       if (filterType === "purchase" && r.kind !== "purchase") return false;
       if (filterType === "receipt" && r.kind !== "receipt") return false;
       if (filterType === "payment" && r.kind !== "payment") return false;
+      if (filterType === "credit_note" && r.kind !== "credit_note") return false;
+      if (filterType === "debit_note" && r.kind !== "debit_note") return false;
+      if (filterType === "writeoff" && r.kind !== "writeoff") return false;
 
       if (!q) return true;
       return (
@@ -372,6 +397,9 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
               { id: "all", hi: "सभी (All)", en: "All" },
               { id: "sale", hi: "बिक्री (Sale)", en: "Sale" },
               { id: "purchase", hi: "खरीद (Purchase)", en: "Purchase" },
+              { id: "credit_note", hi: "क्रेडिट नोट (CN)", en: "Credit Note" },
+              { id: "debit_note", hi: "डेबिट नोट (DN)", en: "Debit Note" },
+              { id: "writeoff", hi: "एक्सपायरी (EXP)", en: "Write-Off" },
               { id: "receipt", hi: "पैसा मिला (Receipt)", en: "Receipt (In)" },
               { id: "payment", hi: "पैसा दिया (Payment)", en: "Payment (Out)" },
             ] as const
@@ -453,6 +481,12 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                       ? "bg-emerald-100 text-emerald-800 border-emerald-200"
                       : row.kind === "purchase"
                       ? "bg-amber-100 text-amber-800 border-amber-200"
+                      : row.kind === "credit_note"
+                      ? "bg-orange-100 text-orange-800 border-orange-200"
+                      : row.kind === "debit_note"
+                      ? "bg-indigo-100 text-indigo-800 border-indigo-200"
+                      : row.kind === "writeoff"
+                      ? "bg-red-100 text-red-800 border-red-200"
                       : row.kind === "receipt"
                       ? "bg-teal-100 text-teal-800 border-teal-200"
                       : "bg-rose-100 text-rose-800 border-rose-200";
@@ -462,6 +496,12 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                       ? lang === "hi" ? "बिक्री (SALE)" : "SALE"
                       : row.kind === "purchase"
                       ? lang === "hi" ? "खरीद (PURCHASE)" : "PURCHASE"
+                      : row.kind === "credit_note"
+                      ? "CREDIT NOTE"
+                      : row.kind === "debit_note"
+                      ? "DEBIT NOTE"
+                      : row.kind === "writeoff"
+                      ? "EXPIRY WRITE-OFF"
                       : row.kind === "receipt"
                       ? lang === "hi" ? "पैसा मिला" : "RECEIPT"
                       : lang === "hi" ? "पैसा दिया" : "PAYMENT";
@@ -510,7 +550,7 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                             </button>
                           )}
 
-                          {row.kind === "sale" && (
+                          {(row.kind === "sale" || row.kind === "credit_note" || row.kind === "debit_note") && (
                             <>
                               <button
                                 type="button"
@@ -522,15 +562,17 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
                                 <Printer size={13} />
                                 <span>{lang === "hi" ? "प्रिंट" : "Print"}</span>
                               </button>
-                              <button
-                                type="button"
-                                data-testid={`daybook-whatsapp-${invoiceNoOnly}`}
-                                onClick={() => onPrintInvoice(invoiceNoOnly, "with_tax", true)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                                title={lang === "hi" ? "WhatsApp पर भेजें" : "Send on WhatsApp"}
-                              >
-                                <span>📱 WhatsApp</span>
-                              </button>
+                              {row.kind === "sale" && (
+                                <button
+                                  type="button"
+                                  data-testid={`daybook-whatsapp-${invoiceNoOnly}`}
+                                  onClick={() => onPrintInvoice(invoiceNoOnly, "with_tax", true)}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                  title={lang === "hi" ? "WhatsApp पर भेजें" : "Send on WhatsApp"}
+                                >
+                                  <span>📱 WhatsApp</span>
+                                </button>
+                              )}
                             </>
                           )}
 

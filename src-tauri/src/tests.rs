@@ -365,6 +365,7 @@ fn test_purchase_save_creates_stock_ledger() {
                 cgst: 3750,
                 sgst: 3750,
                 igst: 0,
+                ..Default::default()
             }
         ]
     };
@@ -415,6 +416,7 @@ fn test_credit_sale_and_composition_supplier() {
                 cgst: 25000, // should be zeroed out for composition
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ]
     };
@@ -451,6 +453,7 @@ fn test_credit_sale_and_composition_supplier() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ]
     };
@@ -557,6 +560,7 @@ fn test_oversell_block() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ]
     };
@@ -658,6 +662,7 @@ fn test_dashboard_stats_and_recent_entries() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ]
     };
@@ -685,6 +690,7 @@ fn test_dashboard_stats_and_recent_entries() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ]
     };
@@ -796,6 +802,7 @@ fn test_reports_comprehensive_hand_calculated() {
                 cgst: 30000,
                 sgst: 30000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -822,6 +829,7 @@ fn test_reports_comprehensive_hand_calculated() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -848,6 +856,7 @@ fn test_reports_comprehensive_hand_calculated() {
                 cgst: 0,
                 sgst: 0,
                 igst: 45000, // ₹450
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -883,6 +892,7 @@ fn test_reports_comprehensive_hand_calculated() {
                 cgst: 22500, // ₹225
                 sgst: 22500, // ₹225
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -909,6 +919,7 @@ fn test_reports_comprehensive_hand_calculated() {
                 cgst: 0,
                 sgst: 0,
                 igst: 43200, // ₹432
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -1088,6 +1099,7 @@ fn test_reports_comprehensive_hand_calculated() {
                 cgst: 50000,
                 sgst: 50000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2352,6 +2364,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 25000,
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2379,6 +2392,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2406,6 +2420,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 15000,
                 sgst: 15000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2440,6 +2455,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 7000,
                 sgst: 7000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2470,6 +2486,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 7500,
                 sgst: 7500,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2501,6 +2518,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 3500,
                 sgst: 3500,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2529,6 +2547,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2562,6 +2581,7 @@ fn test_new_reports_hand_calculated() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2720,6 +2740,7 @@ fn test_reports_multi_unit_rate_normalization_and_qty_total() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2749,6 +2770,7 @@ fn test_reports_multi_unit_rate_normalization_and_qty_total() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -2996,6 +3018,7 @@ fn test_stage2_item_alteration_rules() {
             cgst: 297,
             sgst: 298,
             igst: 0,
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, sale_payload).expect("Sale invoice save failed");
@@ -3120,6 +3143,7 @@ fn test_stage2_party_alteration_rules() {
             cgst: 24,
             sgst: 24,
             igst: 0,
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, sale_payload).expect("Sale invoice save failed");
@@ -3161,6 +3185,7 @@ fn test_stage2_party_alteration_rules() {
             cgst: 190,
             sgst: 191,
             igst: 0,
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, pur_payload).expect("Purchase invoice save failed");
@@ -3256,6 +3281,7 @@ fn test_stage2_snapshot_preserves_old_bills() {
             sgst: 2381,
             igst: 0,
             unit: "bag".to_string(),
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, payload).expect("Sale invoice save failed");
@@ -3333,6 +3359,7 @@ fn test_stage3_supplier_invoice_no_uniqueness() {
             cgst: 23810,
             sgst: 23810,
             igst: 0,
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, pur1).expect("PUR-01 save failed");
@@ -3358,6 +3385,7 @@ fn test_stage3_supplier_invoice_no_uniqueness() {
             cgst: 11905,
             sgst: 11905,
             igst: 0,
+            ..Default::default()
         }],
     };
     let err = save_invoice(&mut conn, pur_dup).unwrap_err().to_string();
@@ -3384,6 +3412,7 @@ fn test_stage3_supplier_invoice_no_uniqueness() {
             cgst: 11905,
             sgst: 11905,
             igst: 0,
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, pur_diff_supplier).expect("PUR-03 for different supplier must succeed");
@@ -3451,6 +3480,7 @@ fn test_stage3_sales_invoice_no_validation_and_cascade_rename() {
             cgst: 714,
             sgst: 715,
             igst: 0,
+            ..Default::default()
         }],
     };
     let err_17 = save_invoice(&mut conn, payload_17).unwrap_err().to_string();
@@ -3477,6 +3507,7 @@ fn test_stage3_sales_invoice_no_validation_and_cascade_rename() {
             cgst: 714,
             sgst: 715,
             igst: 0,
+            ..Default::default()
         }],
     };
     let err_char = save_invoice(&mut conn, payload_inv_chars.clone()).unwrap_err().to_string();
@@ -3507,6 +3538,7 @@ fn test_stage3_sales_invoice_no_validation_and_cascade_rename() {
             cgst: 714,
             sgst: 715,
             igst: 0,
+            ..Default::default()
         }],
     };
     let err_dup = save_invoice(&mut conn, payload_dup).unwrap_err().to_string();
@@ -3535,6 +3567,7 @@ fn test_stage3_sales_invoice_no_validation_and_cascade_rename() {
             cgst: 714,
             sgst: 715,
             igst: 0,
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, payload_manual).expect("Manual bill save failed");
@@ -3670,6 +3703,7 @@ fn test_stage4_sale_alteration_qty_up_and_down() {
                 cgst: 25000,
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -3706,6 +3740,7 @@ fn test_stage4_sale_alteration_qty_up_and_down() {
                 cgst: 37500,
                 sgst: 37500,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Customer took 5 more bags")).unwrap();
@@ -3753,6 +3788,7 @@ fn test_stage4_sale_alteration_qty_up_and_down() {
                 cgst: 20000,
                 sgst: 20000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Returned 7 bags")).unwrap();
@@ -3828,6 +3864,7 @@ fn test_stage4_sale_alteration_rate_party_date_rules() {
                 cgst: 20000,
                 sgst: 20000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -3856,6 +3893,7 @@ fn test_stage4_sale_alteration_rate_party_date_rules() {
                 cgst: 24000,
                 sgst: 24000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Rate adjustment")).unwrap();
@@ -3887,6 +3925,7 @@ fn test_stage4_sale_alteration_rate_party_date_rules() {
                 cgst: 24000,
                 sgst: 24000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Bill transferred to Shyam")).unwrap();
@@ -3918,6 +3957,7 @@ fn test_stage4_sale_alteration_rate_party_date_rules() {
                 cgst: 24000,
                 sgst: 24000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Cross FY date change")).unwrap_err();
@@ -3946,6 +3986,7 @@ fn test_stage4_sale_alteration_rate_party_date_rules() {
                 cgst: 24000,
                 sgst: 24000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Locked period test")).unwrap_err();
@@ -3998,6 +4039,7 @@ fn test_stage4_purchase_alteration_negative_stock_rejected() {
                 cgst: 20000,
                 sgst: 20000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4024,6 +4066,7 @@ fn test_stage4_purchase_alteration_negative_stock_rejected() {
                 cgst: 20000,
                 sgst: 20000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4054,6 +4097,7 @@ fn test_stage4_purchase_alteration_negative_stock_rejected() {
                 cgst: 10000,
                 sgst: 10000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Attempt reduction below sold qty")).unwrap_err();
@@ -4109,6 +4153,7 @@ fn test_stage4_alteration_lowering_total_below_payments_rejected() {
                 cgst: 25000,
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4136,6 +4181,7 @@ fn test_stage4_alteration_lowering_total_below_payments_rejected() {
                 cgst: 7500,
                 sgst: 7500,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Attempt reduction below payment")).unwrap_err();
@@ -4194,6 +4240,7 @@ fn test_stage4_cancel_sale_reverses_stock_and_party_balance() {
                 cgst: 25000,
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4268,6 +4315,7 @@ fn test_stage4_cancel_purchase_after_stock_sold_rejected() {
                 cgst: 20000,
                 sgst: 20000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4294,6 +4342,7 @@ fn test_stage4_cancel_purchase_after_stock_sold_rejected() {
                 cgst: 12500,
                 sgst: 12500,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4349,6 +4398,7 @@ fn test_stage4_cancelled_invoice_number_not_reused() {
                 cgst: 2500,
                 sgst: 2500,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4408,6 +4458,7 @@ fn test_stage4_alter_payment() {
                 cgst: 25000,
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4507,6 +4558,7 @@ fn test_stage4_period_lock_enforcement_all_operations() {
                 cgst: 2500,
                 sgst: 2500,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4532,6 +4584,7 @@ fn test_stage4_period_lock_enforcement_all_operations() {
                 cgst: 4000,
                 sgst: 4000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4573,6 +4626,7 @@ fn test_stage4_period_lock_enforcement_all_operations() {
                 cgst: 5000,
                 sgst: 5000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Attempt alter")).unwrap_err();
@@ -4604,6 +4658,7 @@ fn test_stage4_period_lock_enforcement_all_operations() {
                 cgst: 2000,
                 sgst: 2000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }, Some("Attempt alter")).unwrap_err();
@@ -4675,6 +4730,7 @@ fn test_stage4_rename_sales_invoice_cascades_all_tables_and_preserves_gst_mode()
                 cgst: 25000,
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4782,6 +4838,7 @@ fn test_stage4_cancelled_invoice_excluded_from_all_reports() {
                 cgst: 25000,
                 sgst: 25000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -4808,6 +4865,7 @@ fn test_stage4_cancelled_invoice_excluded_from_all_reports() {
                 cgst: 40000,
                 sgst: 40000,
                 igst: 0,
+                ..Default::default()
             }
         ],
     }).unwrap();
@@ -5177,6 +5235,7 @@ fn test_dashboard_stats_and_queries_with_hand_calculated_values() {
             cgst: 25000,
             sgst: 25000,
             igst: 0,
+            ..Default::default()
         }],
     }).unwrap();
 
@@ -5201,6 +5260,7 @@ fn test_dashboard_stats_and_queries_with_hand_calculated_values() {
             cgst: 6000,
             sgst: 6000,
             igst: 0,
+            ..Default::default()
         }],
     }).unwrap();
 
@@ -5233,6 +5293,7 @@ fn test_dashboard_stats_and_queries_with_hand_calculated_values() {
             cgst: 3000,
             sgst: 3000,
             igst: 0,
+            ..Default::default()
         }],
     }).unwrap();
 
@@ -5257,6 +5318,7 @@ fn test_dashboard_stats_and_queries_with_hand_calculated_values() {
             cgst: 18750,
             sgst: 18750,
             igst: 0,
+            ..Default::default()
         }],
     }).unwrap();
 
@@ -5367,6 +5429,7 @@ fn test_end_to_end_payment_against_purchase_invoice() {
             cgst: 0,
             sgst: 0,
             igst: 0,
+            ..Default::default()
         }],
     }).unwrap();
 
@@ -5845,6 +5908,7 @@ fn test_alter_sale_transaction_rollback_on_error_preserves_stock_and_ledger() {
             cgst: 0,
             sgst: 0,
             igst: 0,
+            ..Default::default()
         }],
     }).unwrap();
 
@@ -5869,6 +5933,7 @@ fn test_alter_sale_transaction_rollback_on_error_preserves_stock_and_ledger() {
             cgst: 0,
             sgst: 0,
             igst: 0,
+            ..Default::default()
         }],
     }).unwrap();
 
@@ -5918,6 +5983,7 @@ fn test_alter_sale_transaction_rollback_on_error_preserves_stock_and_ledger() {
                 cgst: 0,
                 sgst: 0,
                 igst: 0,
+                ..Default::default()
             }],
         },
         Some("Failing alteration attempt"),
@@ -6735,6 +6801,9 @@ fn test_staff_data_masking_per_command() {
         supplier_invoice_no: Some("SUP-1".to_string()),
         supplier_invoice_date: None,
         status: Some("active".to_string()),
+        voucher_kind: None,
+        original_invoice_no: None,
+        reason: None,
         lines: vec![InvoicePrintLine {
             item_id: Some(1),
             item_name: "DAP".to_string(),
@@ -6746,6 +6815,8 @@ fn test_staff_data_masking_per_command() {
             gst_rate: Some(5000),
             gst_amount: 5000,
             total: 100000,
+            batch_no: None,
+            expiry: None,
         }],
     };
     mask_invoice_details_for_role(&mut inv_owner, true, "owner");
@@ -7160,6 +7231,7 @@ fn test_audit_log_from_real_inner_commands_by_owner() {
             cgst: 0,
             sgst: 0,
             igst: 0,
+            ..Default::default()
         }],
     };
     save_invoice(&mut conn, sale_payload).unwrap();
@@ -7239,6 +7311,7 @@ fn test_audit_log_from_real_inner_commands_by_owner() {
             cgst: 0,
             sgst: 0,
             igst: 0,
+            ..Default::default()
         }],
     };
     alter_sale_with_user(
@@ -7754,6 +7827,7 @@ fn test_flexible_invoice_details_and_alteration() {
                 cgst: 32143,
                 sgst: 32143,
                 igst: 0,
+                ..Default::default()
             }
         ],
     };
@@ -7797,10 +7871,377 @@ fn test_flexible_invoice_details_and_alteration() {
                 cgst: 38571,
                 sgst: 38571,
                 igst: 0,
+                ..Default::default()
             }
         ],
     };
     alter_purchase_inner(&mut conn, "PUR/01", alter_pur, Some("Corrected quantity from 10 to 12")).expect("Alteration using slash should succeed");
     let res_after = get_invoice_details_inner(&conn, "PUR-01").unwrap();
     assert_eq!(res_after.lines[0].qty, 12_000);
+}
+
+#[test]
+fn test_milestone1_batch_upsert_and_fefo_query() {
+    use crate::inventory::{get_expired_batches_inner, get_item_batches_inner};
+    use crate::invoice::{save_invoice, InvoiceLine, InvoicePayload};
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", []).unwrap();
+    conn.execute("INSERT INTO items (id, name, category, hsn, gst_rate, base_unit) VALUES (1, 'Roundup Herbicide', 'pesticide', '3808', 18000, 'ltr')", []).unwrap();
+    conn.execute("INSERT INTO parties (id, name, type, category) VALUES (2, 'Agro Supply Co', 'supplier', 'regular')", []).unwrap();
+
+    // Purchase 3 batches: one expired, one later expiry, one earliest non-expired
+    let pur = InvoicePayload {
+        invoice_no: "PUR/26-27/0001".to_string(),
+        date: "2026-12-01".to_string(),
+        party_id: 2,
+        godown_id: 1,
+        type_: "purchase".to_string(),
+        payment_mode: "credit".to_string(),
+        paid_amount: 0,
+        supplier_invoice_no: Some("SUP-B1".to_string()),
+        lines: vec![
+            InvoiceLine {
+                item_id: 1,
+                qty: 5_000,
+                unit: "ltr".to_string(),
+                rate: 40_000,
+                taxable: 200_000,
+                cgst: 0,
+                sgst: 0,
+                igst: 0,
+                batch_no: Some("B-EXPIRED".to_string()),
+                expiry: Some("2026-01-10".to_string()),
+            },
+            InvoiceLine {
+                item_id: 1,
+                qty: 10_000,
+                unit: "ltr".to_string(),
+                rate: 42_000,
+                taxable: 420_000,
+                cgst: 0,
+                sgst: 0,
+                igst: 0,
+                batch_no: Some("B-LATE".to_string()),
+                expiry: Some("2027-06-30".to_string()),
+            },
+            InvoiceLine {
+                item_id: 1,
+                qty: 8_000,
+                unit: "ltr".to_string(),
+                rate: 41_000,
+                taxable: 328_000,
+                cgst: 0,
+                sgst: 0,
+                igst: 0,
+                batch_no: Some("B-SOON".to_string()),
+                expiry: Some("2026-12-20".to_string()),
+            },
+        ],
+        ..Default::default()
+    };
+    save_invoice(&mut conn, pur).expect("Initial batch purchase should succeed");
+
+    // Re-purchase B-SOON with updated cost to verify batch upsert (no duplicate row)
+    let pur2 = InvoicePayload {
+        invoice_no: "PUR/26-27/0002".to_string(),
+        date: "2026-12-02".to_string(),
+        party_id: 2,
+        godown_id: 1,
+        type_: "purchase".to_string(),
+        payment_mode: "credit".to_string(),
+        paid_amount: 0,
+        supplier_invoice_no: Some("SUP-B2".to_string()),
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 2_000,
+            unit: "ltr".to_string(),
+            rate: 45_000,
+            taxable: 90_000,
+            cgst: 0,
+            sgst: 0,
+            igst: 0,
+            batch_no: Some("B-SOON".to_string()),
+            expiry: None, // should preserve existing 2026-12-20 expiry
+        }],
+        ..Default::default()
+    };
+    save_invoice(&mut conn, pur2).expect("Upsert batch purchase should succeed");
+
+    let batch_count: i64 = conn.query_row("SELECT COUNT(*) FROM batches WHERE item_id = 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(batch_count, 3, "Upsert should keep exactly 3 distinct batch rows");
+
+    let fefo = get_item_batches_inner(&conn, 1, 1, "2026-12-08").expect("FEFO query should succeed");
+    assert_eq!(fefo.len(), 3);
+    assert_eq!(fefo[0].batch_no, "B-SOON");
+    assert_eq!(fefo[0].qty_base, 10_000);
+    assert_eq!(fefo[0].expiry.as_deref(), Some("2026-12-20"));
+    assert!(!fefo[0].is_expired);
+
+    assert_eq!(fefo[1].batch_no, "B-LATE");
+    assert!(!fefo[1].is_expired);
+
+    assert_eq!(fefo[2].batch_no, "B-EXPIRED");
+    assert!(fefo[2].is_expired);
+
+    let expired = get_expired_batches_inner(&conn, "2026-12-08", Some(1)).expect("Expired query should succeed");
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].batch_no, "B-EXPIRED");
+    assert_eq!(expired[0].qty_base, 5_000);
+}
+
+#[test]
+fn test_milestone1_expired_batch_sale_blocked() {
+    use crate::inventory::get_batch_available_stock;
+    use crate::invoice::{save_invoice, InvoiceLine, InvoicePayload};
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", []).unwrap();
+    conn.execute("INSERT INTO items (id, name, category, hsn, gst_rate, base_unit) VALUES (1, 'Hybrid Corn Seed', 'seed', '1005', 0, 'pkt')", []).unwrap();
+    conn.execute("INSERT INTO parties (id, name, type, category) VALUES (2, 'Seed Supplier', 'supplier', 'regular')", []).unwrap();
+    conn.execute("INSERT INTO parties (id, name, type, category) VALUES (3, 'Ramesh Farmer', 'customer', 'unregistered')", []).unwrap();
+
+    save_invoice(&mut conn, InvoicePayload {
+        invoice_no: "PUR/26-27/0001".to_string(),
+        date: "2026-12-01".to_string(),
+        party_id: 2,
+        godown_id: 1,
+        type_: "purchase".to_string(),
+        supplier_invoice_no: Some("SEED-01".to_string()),
+        lines: vec![
+            InvoiceLine {
+                item_id: 1,
+                qty: 5_000,
+                unit: "pkt".to_string(),
+                rate: 50_000,
+                taxable: 250_000,
+                batch_no: Some("SEED-OLD".to_string()),
+                expiry: Some("2026-11-30".to_string()),
+                ..Default::default()
+            },
+            InvoiceLine {
+                item_id: 1,
+                qty: 5_000,
+                unit: "pkt".to_string(),
+                rate: 50_000,
+                taxable: 250_000,
+                batch_no: Some("SEED-FRESH".to_string()),
+                expiry: Some("2027-05-01".to_string()),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    }).unwrap();
+
+    // Sale of expired batch must fail hard
+    let expired_sale = InvoicePayload {
+        invoice_no: "KK/26-27/0001".to_string(),
+        date: "2026-12-08".to_string(),
+        party_id: 3,
+        godown_id: 1,
+        type_: "sale".to_string(),
+        payment_mode: "cash".to_string(),
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 2_000,
+            unit: "pkt".to_string(),
+            rate: 60_000,
+            taxable: 120_000,
+            batch_no: Some("SEED-OLD".to_string()),
+            expiry: None, // looked up from batches table
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let err = save_invoice(&mut conn, expired_sale).unwrap_err().to_string();
+    assert!(err.contains("expired batch") || err.contains("SEED-OLD"), "Unexpected error: {}", err);
+    assert_eq!(get_batch_available_stock(&conn, 1, 1, "SEED-OLD").unwrap(), 5_000);
+
+    // Sale of fresh batch must succeed
+    let valid_sale = InvoicePayload {
+        invoice_no: "KK/26-27/0001".to_string(),
+        date: "2026-12-08".to_string(),
+        party_id: 3,
+        godown_id: 1,
+        type_: "sale".to_string(),
+        payment_mode: "cash".to_string(),
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 2_000,
+            unit: "pkt".to_string(),
+            rate: 60_000,
+            taxable: 120_000,
+            batch_no: Some("SEED-FRESH".to_string()),
+            expiry: None,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    save_invoice(&mut conn, valid_sale).expect("Fresh batch sale should succeed");
+    assert_eq!(get_batch_available_stock(&conn, 1, 1, "SEED-FRESH").unwrap(), 3_000);
+}
+
+#[test]
+fn test_milestone1_credit_note_debit_note_and_writeoff() {
+    use crate::inventory::get_batch_available_stock;
+    use crate::invoice::{
+        save_credit_note_inner, save_debit_note_inner, save_expiry_writeoff_inner, save_invoice,
+        ExpiryWriteOffPayload, InvoiceLine, InvoicePayload, NotePayload,
+    };
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", []).unwrap();
+    conn.execute("INSERT INTO items (id, name, category, hsn, gst_rate, base_unit) VALUES (1, 'Urea 45kg', 'fertilizer', '3102', 5000, 'bag')", []).unwrap();
+    conn.execute("INSERT INTO parties (id, name, type, category) VALUES (2, 'IFFCO Depot', 'supplier', 'regular')", []).unwrap();
+    conn.execute("INSERT INTO parties (id, name, type, category) VALUES (3, 'Suresh Kisan', 'customer', 'unregistered')", []).unwrap();
+
+    // Purchase 10 bags in expired batch & 10 bags in fresh batch
+    save_invoice(&mut conn, InvoicePayload {
+        invoice_no: "PUR/26-27/0001".to_string(),
+        date: "2026-12-01".to_string(),
+        party_id: 2,
+        godown_id: 1,
+        type_: "purchase".to_string(),
+        payment_mode: "credit".to_string(),
+        supplier_invoice_no: Some("IFF-101".to_string()),
+        lines: vec![
+            InvoiceLine {
+                item_id: 1,
+                qty: 10_000,
+                unit: "bag".to_string(),
+                rate: 25_000,
+                taxable: 250_000,
+                cgst: 6_250,
+                sgst: 6_250,
+                igst: 0,
+                batch_no: Some("U-EXP".to_string()),
+                expiry: Some("2026-10-01".to_string()),
+            },
+            InvoiceLine {
+                item_id: 1,
+                qty: 10_000,
+                unit: "bag".to_string(),
+                rate: 25_000,
+                taxable: 250_000,
+                cgst: 6_250,
+                sgst: 6_250,
+                igst: 0,
+                batch_no: Some("U-OK".to_string()),
+                expiry: Some("2027-10-01".to_string()),
+            },
+        ],
+        ..Default::default()
+    }).unwrap();
+
+    // Sale 4 bags from U-OK on credit
+    save_invoice(&mut conn, InvoicePayload {
+        invoice_no: "KK/26-27/0001".to_string(),
+        date: "2026-12-05".to_string(),
+        party_id: 3,
+        godown_id: 1,
+        type_: "sale".to_string(),
+        payment_mode: "credit".to_string(),
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 4_000,
+            unit: "bag".to_string(),
+            rate: 30_000,
+            taxable: 120_000,
+            cgst: 3_000,
+            sgst: 3_000,
+            igst: 0,
+            batch_no: Some("U-OK".to_string()),
+            expiry: None,
+        }],
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(get_batch_available_stock(&conn, 1, 1, "U-OK").unwrap(), 6_000);
+
+    // 1. Credit Note: Customer returns 2 bags of U-OK -> stock +2, customer balance reduced
+    let cn_no = save_credit_note_inner(&mut conn, NotePayload {
+        invoice_no: None,
+        date: "2026-12-08".to_string(),
+        party_id: 3,
+        godown_id: 1,
+        original_invoice_no: Some("KK/26-27/0001".to_string()),
+        reason: Some("Damaged bag return".to_string()),
+        shop_state: None,
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 2_000,
+            unit: "bag".to_string(),
+            rate: 30_000,
+            taxable: 60_000,
+            cgst: 1_500,
+            sgst: 1_500,
+            igst: 0,
+            batch_no: Some("U-OK".to_string()),
+            expiry: None,
+        }],
+    }, Some("owner")).expect("Credit note should succeed");
+    assert_eq!(cn_no, "CN/26-27/0001");
+    assert_eq!(get_batch_available_stock(&conn, 1, 1, "U-OK").unwrap(), 8_000);
+
+    let cust_bal: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(debit - credit), 0) FROM party_ledger WHERE party_id = 3",
+        [],
+        |r| r.get(0),
+    ).unwrap();
+    // Sale 126,000 - Credit Note 63,000 = 63,000 receivable
+    assert_eq!(cust_bal, 63_000);
+
+    // 2. Debit Note: Return 6 expired bags (U-EXP) to supplier -> allowed even though expired!
+    let dn_no = save_debit_note_inner(&mut conn, NotePayload {
+        invoice_no: None,
+        date: "2026-12-08".to_string(),
+        party_id: 2,
+        godown_id: 1,
+        original_invoice_no: Some("PUR/26-27/0001".to_string()),
+        reason: Some("Expired batch supplier return".to_string()),
+        shop_state: None,
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 6_000,
+            unit: "bag".to_string(),
+            rate: 25_000,
+            taxable: 150_000,
+            cgst: 3_750,
+            sgst: 3_750,
+            igst: 0,
+            batch_no: Some("U-EXP".to_string()),
+            expiry: None,
+        }],
+    }, Some("owner")).expect("Debit note on expired batch should succeed");
+    assert_eq!(dn_no, "DN/26-27/0001");
+    assert_eq!(get_batch_available_stock(&conn, 1, 1, "U-EXP").unwrap(), 4_000);
+
+    let supp_payable: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(credit - debit), 0) FROM party_ledger WHERE party_id = 2",
+        [],
+        |r| r.get(0),
+    ).unwrap();
+    // Purchase 525,000 - Debit Note 157,500 = 367,500 payable
+    assert_eq!(supp_payable, 367_500);
+
+    // 3. Expiry Write-Off: Write off remaining 4 expired bags of U-EXP
+    let exp_no = save_expiry_writeoff_inner(&mut conn, ExpiryWriteOffPayload {
+        writeoff_no: None,
+        date: "2026-12-08".to_string(),
+        godown_id: 1,
+        item_id: 1,
+        batch_no: Some("U-EXP".to_string()),
+        expiry: None,
+        qty: 4_000,
+        unit: "bag".to_string(),
+        reason: Some("Expired stock destroyed".to_string()),
+    }, Some("owner")).expect("Expiry write-off should succeed");
+    assert_eq!(exp_no, "EXP/26-27/0001");
+    assert_eq!(get_batch_available_stock(&conn, 1, 1, "U-EXP").unwrap(), 0);
+
+    let wo_audit_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM audit_log WHERE entity_type = 'stock_writeoff' AND entity_id = 'EXP/26-27/0001'",
+        [],
+        |r| r.get(0),
+    ).unwrap();
+    assert_eq!(wo_audit_count, 1);
 }

@@ -74,6 +74,10 @@ export const BillA6: React.FC<BillA6Props> = ({
               <div className="mt-0.5 inline-block bg-slate-900 text-white font-bold text-[8px] uppercase px-2 py-0.5 rounded">
                 {isWithoutTax
                   ? "BILL / CASH MEMO"
+                  : invoice.billType === "CREDIT NOTE"
+                  ? "CREDIT NOTE"
+                  : invoice.billType === "DEBIT NOTE"
+                  ? "DEBIT NOTE"
                   : invoice.billType === "TAX INVOICE"
                   ? "TAX INVOICE"
                   : isBillOfSupply
@@ -119,7 +123,14 @@ export const BillA6: React.FC<BillA6Props> = ({
                       className="flex items-center justify-between text-[8px] leading-snug"
                     >
                       <div className="w-1/2 font-sans font-bold text-slate-900 break-words pr-1">
-                        {itemIndex}. {item.name}
+                        <div>{itemIndex}. {item.name}</div>
+                        {(item.batchNo || item.expiry) && (
+                          <div className="text-[7px] font-mono font-normal text-slate-500">
+                            {item.batchNo ? `B:${item.batchNo}` : ""}
+                            {item.batchNo && item.expiry ? " " : ""}
+                            {item.expiry ? `E:${item.expiry}` : ""}
+                          </div>
+                        )}
                       </div>
                       <div className="w-1/4 text-center font-mono text-slate-700 text-[7.5px] whitespace-nowrap">
                         {item.qty} {item.unit} x {item.rate.toFixed(0)}

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./index.css";
-import { View, AppSettings, DEFAULT_SETTINGS, IntegrityCheckReport, StartupHealthInfo, RestoreResult, DbSafetyInfo, BackupInfo, SessionUser, SecurityStatus } from "./types";
+import { View, AppSettings, DEFAULT_SETTINGS, IntegrityCheckReport, StartupHealthInfo, RestoreResult, DbSafetyInfo, BackupInfo, SessionUser, SecurityStatus, PosVoucherMode } from "./types";
 import { InitialSetupWizard } from "./components/InitialSetupWizard";
 import { LoginModal } from "./components/LoginModal";
 import { LockScreenOverlay } from "./components/LockScreenOverlay";
@@ -290,6 +290,28 @@ export default function App() {
   const [returnViewStack, setReturnViewStack] = useState<View[]>([]);
   const [keepSaleMounted, setKeepSaleMounted] = useState(false);
   const [keepPurchaseMounted, setKeepPurchaseMounted] = useState(false);
+  const [saleVoucherMode, setSaleVoucherMode] = useState<PosVoucherMode>("sale");
+  const [purchaseVoucherMode, setPurchaseVoucherMode] = useState<PosVoucherMode>("purchase");
+
+  const handlePosVoucherSwitch = (mode: PosVoucherMode) => {
+    const isBillBlocked =
+      !settings.shopName?.trim() || (settings.isGstRegistered && !settings.gstin?.trim());
+    const isStaff = currentUser?.role === "staff";
+    if (mode === "purchase" || mode === "debit_note") {
+      if (!isStaff) {
+        setPurchaseVoucherMode(mode);
+        setCurrentView("Purchase");
+      }
+      return;
+    }
+    if (mode === "expiry_writeoff" && isStaff) {
+      return;
+    }
+    if (!isBillBlocked) {
+      setSaleVoucherMode(mode);
+      setCurrentView("Sale");
+    }
+  };
 
   useEffect(() => {
     if (currentView === "Sale") setKeepSaleMounted(true);
@@ -330,8 +352,6 @@ export default function App() {
         }
       } else if (!isQuickGoToOpen && !document.querySelector(".fixed.inset-0")) {
         // Global screen-selection shortcuts (Tally/Marg style)
-        const isBillBlocked =
-          !settings.shopName?.trim() || (settings.isGstRegistered && !settings.gstin?.trim());
         const isStaff = currentUser.role === "staff";
 
         if (e.altKey && e.key === "1") {
@@ -340,12 +360,21 @@ export default function App() {
         } else if (e.altKey && e.key === "2") {
           e.preventDefault();
           setCurrentView("DayBook");
-        } else if ((e.altKey && e.key === "3") || e.key === "F8") {
+        } else if ((e.ctrlKey || e.metaKey) && e.key === "F8") {
           e.preventDefault();
-          if (!isBillBlocked) setCurrentView("Sale");
-        } else if ((e.altKey && e.key === "4") || e.key === "F9") {
+          handlePosVoucherSwitch("credit_note");
+        } else if ((e.ctrlKey || e.metaKey) && e.key === "F9") {
           e.preventDefault();
-          if (!isStaff) setCurrentView("Purchase");
+          handlePosVoucherSwitch("debit_note");
+        } else if ((e.ctrlKey || e.metaKey) && (e.key === "e" || e.key === "E")) {
+          e.preventDefault();
+          handlePosVoucherSwitch("expiry_writeoff");
+        } else if ((e.altKey && e.key === "3") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F8")) {
+          e.preventDefault();
+          handlePosVoucherSwitch("sale");
+        } else if ((e.altKey && e.key === "4") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9")) {
+          e.preventDefault();
+          handlePosVoucherSwitch("purchase");
         } else if ((e.altKey && e.key === "5") || e.key === "F6") {
           e.preventDefault();
           setCurrentView("Payment");
@@ -864,6 +893,8 @@ export default function App() {
                   <div className={currentView === "Sale" ? "h-full" : "hidden"}>
                     <TransactionView
                       type="sale"
+                      voucherMode={saleVoucherMode}
+                      onVoucherModeChange={handlePosVoucherSwitch}
                       isActive={currentView === "Sale"}
                       settings={settings}
                       refreshTrigger={refreshTrigger}
@@ -883,6 +914,8 @@ export default function App() {
                   <div className={currentView === "Purchase" ? "h-full" : "hidden"}>
                     <TransactionView
                       type="purchase"
+                      voucherMode={purchaseVoucherMode}
+                      onVoucherModeChange={handlePosVoucherSwitch}
                       isActive={currentView === "Purchase"}
                       settings={settings}
                       refreshTrigger={refreshTrigger}

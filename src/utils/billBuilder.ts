@@ -89,6 +89,8 @@ export function calculateBill(
     igstAmount: number;
     lineGstTotal: number;
     totalAmountRupees: number;
+    batchNo?: string | null;
+    expiry?: string | null;
   }
 
   const snapshots: LineSnapshot[] = rawLines.map((l: any) => {
@@ -177,6 +179,8 @@ export function calculateBill(
       igstAmount,
       lineGstTotal,
       totalAmountRupees: totalAmount,
+      batchNo: l.batch_no || l.batchNo || null,
+      expiry: l.expiry || null,
     };
   });
 
@@ -275,6 +279,8 @@ export function calculateBill(
     igstRate: s.igstRate,
     igstAmount: s.igstAmount,
     totalAmount: s.totalAmountRupees,
+    batchNo: s.batchNo || null,
+    expiry: s.expiry || null,
   }));
 
   const hsnMap = new Map<string, BillHsnSummary>();
@@ -343,7 +349,12 @@ export function calculateBill(
     invoice: {
       invoiceNo,
       date,
-      billType: "TAX INVOICE",
+      billType:
+        invoiceDetails.voucher_kind === "credit_note"
+          ? "CREDIT NOTE"
+          : invoiceDetails.voucher_kind === "debit_note"
+          ? "DEBIT NOTE"
+          : "TAX INVOICE",
       isDuplicate: extraOptions.isDuplicate,
       isCancelled: extraOptions.isCancelled ?? (invoiceDetails.status === "cancelled"),
       paymentMode: invoiceDetails.payment_mode || "cash",
@@ -393,6 +404,8 @@ export function calculateBill(
     igstRate: 0,
     igstAmount: 0,
     totalAmount: s.taxableRupees, // Line amount = taxable = qty x rate
+    batchNo: s.batchNo || null,
+    expiry: s.expiry || null,
   }));
 
   const withoutGstSubtotal = Number(

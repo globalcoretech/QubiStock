@@ -17,7 +17,7 @@ export type View =
   | "Backup";
 
 export type BillFormat = "A4" | "A5" | "A6";
-export type BillType = "TAX INVOICE" | "BILL OF SUPPLY" | "CASH MEMO";
+export type BillType = "TAX INVOICE" | "BILL OF SUPPLY" | "CASH MEMO" | "CREDIT NOTE" | "DEBIT NOTE";
 export type BillLanguage = "hi" | "en" | "both";
 
 export interface BillVisibleColumns {
@@ -234,6 +234,8 @@ export interface BillLineItem {
   igstAmount: number; // in ₹
   totalAmount: number; // in ₹
   gst_status?: GstStatus;
+  batchNo?: string | null;
+  expiry?: string | null;
 }
 
 export interface BillHsnSummary {
@@ -426,6 +428,8 @@ export interface InvoicePrintLine {
   gst_status?: GstStatus;
   gst_amount: number; // paise
   total: number;    // paise
+  batch_no?: string | null;
+  expiry?: string | null;
 }
 
 export interface InvoicePrintDetails {
@@ -445,6 +449,9 @@ export interface InvoicePrintDetails {
   supplier_invoice_no?: string | null;
   supplier_invoice_date?: string | null;
   bill_mode?: "WITH_GST" | "WITHOUT_GST" | string | null;
+  voucher_kind?: string | null;
+  original_invoice_no?: string | null;
+  reason?: string | null;
   status?: string | null;
   lines: InvoicePrintLine[];
 }
@@ -544,6 +551,7 @@ export interface SearchableOption {
   subLabel?: string;
   badge?: string;
   badgeColor?: string;
+  disabled?: boolean;
 }
 
 export interface PaymentPayload {
@@ -814,4 +822,90 @@ export interface LoginLogEntry {
   user_name: string;
   event: string;
   at: string;
+}
+
+// ==========================================
+// POS VOUCHER & BATCH / FEFO TYPES (Milestone 2)
+// ==========================================
+
+export type PosVoucherMode =
+  | "sale"
+  | "purchase"
+  | "credit_note"
+  | "debit_note"
+  | "expiry_writeoff";
+
+export interface BatchInfo {
+  item_id: number;
+  item_name: string;
+  base_unit: string;
+  godown_id: number;
+  batch_no: string;
+  expiry: string | null;
+  qty_base: number; // milli-units
+  cost_per_base_unit: number; // paise
+  is_expired: boolean;
+}
+
+export type ExpiredBatchInfo = BatchInfo;
+
+export interface PosInvoiceLinePayload {
+  item_id: number;
+  qty: number; // milli-units
+  unit: string;
+  rate: number; // paise
+  taxable: number; // paise
+  cgst: number;
+  sgst: number;
+  igst: number;
+  batch_no?: string | null;
+  expiry?: string | null;
+}
+
+export interface CreditNotePayload {
+  invoice_no?: string | null;
+  date: string;
+  party_id: number;
+  godown_id: number;
+  original_invoice_no?: string | null;
+  reason?: string | null;
+  shop_state?: string | null;
+  lines: PosInvoiceLinePayload[];
+}
+
+export type DebitNotePayload = CreditNotePayload;
+
+export interface ExpiryWriteoffPayload {
+  writeoff_no?: string | null;
+  date: string;
+  godown_id: number;
+  item_id: number;
+  batch_no?: string | null;
+  expiry?: string | null;
+  qty: number; // milli-units
+  unit: string;
+  reason?: string | null;
+}
+
+export interface DayBookPosVoucherEntry {
+  kind: "credit_note" | "debit_note" | "writeoff";
+  ref_no: string;
+  date: string;
+  party_name: string;
+  original_invoice_no?: string | null;
+  reason?: string | null;
+  amount_paise: number;
+}
+
+export interface ExpiryWriteoffReportRow {
+  writeoff_no: string;
+  date: string;
+  item_name: string;
+  godown_name: string;
+  batch_no?: string | null;
+  expiry?: string | null;
+  qty: number; // milli-units
+  unit: string;
+  loss_paise: number;
+  reason?: string | null;
 }
