@@ -57,6 +57,28 @@
   letter-spacing: -0.01em;
 }
 
+/* Hide number input spinner arrows so digits are never clipped in compact grids */
+.no-spinner::-webkit-outer-spin-button,
+.no-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.no-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* Hide browser number input spinners so digits are never clipped */
+input[type="number"].no-spinner::-webkit-outer-spin-button,
+input[type="number"].no-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"].no-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 /* Custom subtle scrollbar in warm bahi-khata tones */
 ::-webkit-scrollbar {
   width: 6px;

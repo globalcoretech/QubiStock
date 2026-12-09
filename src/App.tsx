@@ -360,13 +360,13 @@ export default function App() {
         } else if (e.altKey && e.key === "2") {
           e.preventDefault();
           setCurrentView("DayBook");
-        } else if ((e.ctrlKey || e.metaKey) && e.key === "F8") {
+        } else if (((e.ctrlKey || e.metaKey) && e.key === "F8") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F4")) {
           e.preventDefault();
           handlePosVoucherSwitch("credit_note");
-        } else if ((e.ctrlKey || e.metaKey) && e.key === "F9") {
+        } else if (((e.ctrlKey || e.metaKey) && e.key === "F9") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F5")) {
           e.preventDefault();
           handlePosVoucherSwitch("debit_note");
-        } else if ((e.ctrlKey || e.metaKey) && (e.key === "e" || e.key === "E")) {
+        } else if (((e.ctrlKey || e.metaKey) && (e.key === "e" || e.key === "E")) || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F6")) {
           e.preventDefault();
           handlePosVoucherSwitch("expiry_writeoff");
         } else if ((e.altKey && e.key === "3") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F8")) {
@@ -375,7 +375,7 @@ export default function App() {
         } else if ((e.altKey && e.key === "4") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9")) {
           e.preventDefault();
           handlePosVoucherSwitch("purchase");
-        } else if ((e.altKey && e.key === "5") || e.key === "F6") {
+        } else if (e.altKey && e.key === "5") {
           e.preventDefault();
           setCurrentView("Payment");
         } else if (e.altKey && e.key === "6") {
@@ -1213,6 +1213,7 @@ export default function App() {
       {/* Login Modal at App Start */}
       {securityStatus?.security_enabled && !currentUser && !showInitialSetup && (
         <LoginModal
+          lang={lang}
           onLoginSuccess={(user) => {
             setCurrentUser(user);
             setIsLocked(false);

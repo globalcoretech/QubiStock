@@ -194,6 +194,8 @@ pub const PERMISSION_TABLE: &[CommandPermission] = &[
     CommandPermission { name: "get_expired_batches_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "save_credit_note_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_daybook_pos_vouchers_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "get_returnable_invoices_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "get_invoice_for_return_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_backup_status_cmd", min_role: MinimumRole::Staff, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_settings_cmd", min_role: MinimumRole::Staff, allowed_while_locked: true, masked_for_staff: false },
 
@@ -300,6 +302,8 @@ pub const PERMISSION_MATRIX: &[(&str, MinimumRole)] = &[
     ("get_expired_batches_cmd", MinimumRole::Staff),
     ("save_credit_note_cmd", MinimumRole::Staff),
     ("get_daybook_pos_vouchers_cmd", MinimumRole::Staff),
+    ("get_returnable_invoices_cmd", MinimumRole::Staff),
+    ("get_invoice_for_return_cmd", MinimumRole::Staff),
     ("get_backup_status_cmd", MinimumRole::Staff),
     ("get_settings_cmd", MinimumRole::Staff),
 

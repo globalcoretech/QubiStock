@@ -6634,6 +6634,194 @@ pub fn get_expiry_writeoff_report_cmd(
     get_expiry_writeoff_report_inner(&conn, &from_date, &to_date)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ReturnableInvoiceSummary {
+    pub invoice_no: String,
+    pub date: String,
+    pub party_id: i64,
+    pub party_name: String,
+    pub total_amount: i64,
+    pub supplier_invoice_no: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ReturnableInvoiceLine {
+    pub item_id: i64,
+    pub item_name: String,
+    pub qty: i64,
+    pub max_returnable_qty: i64,
+    pub unit: String,
+    pub rate: i64,
+    pub gst_rate: Option<i64>,
+    pub batch_no: Option<String>,
+    pub expiry: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InvoiceForReturnDetails {
+    pub invoice_no: String,
+    pub date: String,
+    pub party_id: i64,
+    pub party_name: String,
+    pub godown_id: Option<i64>,
+    pub lines: Vec<ReturnableInvoiceLine>,
+}
+
+pub fn get_returnable_invoices_inner(
+    conn: &Connection,
+    invoice_type: &str,
+    query: Option<&str>,
+    limit: Option<i64>,
+) -> Result<Vec<ReturnableInvoiceSummary>, String> {
+    let lim = limit.unwrap_or(50).clamp(1, 200);
+    let q = query.map(|s| s.trim().to_lowercase()).unwrap_or_default();
+    let like_pat = format!("%{}%", q);
+
+    let sql = if invoice_type == "purchase" {
+        "SELECT p.invoice_no, p.date, p.supplier_id, COALESCE(pr.name, 'Supplier'), p.total_amount, p.supplier_invoice_no
+         FROM purchases p
+         LEFT JOIN parties pr ON pr.id = p.supplier_id
+         WHERE COALESCE(p.status, 'active') <> 'cancelled'
+           AND (?1 = '' OR LOWER(p.invoice_no) LIKE ?2 OR LOWER(COALESCE(p.supplier_invoice_no, '')) LIKE ?2 OR LOWER(COALESCE(pr.name, '')) LIKE ?2)
+         ORDER BY p.date DESC, p.invoice_no DESC
+         LIMIT ?3"
+    } else {
+        "SELECT s.invoice_no, s.date, s.customer_id, COALESCE(c.name, 'Customer'), s.total_amount, NULL
+         FROM sales s
+         LEFT JOIN parties c ON c.id = s.customer_id
+         WHERE COALESCE(s.status, 'active') <> 'cancelled'
+           AND (?1 = '' OR LOWER(s.invoice_no) LIKE ?2 OR LOWER(COALESCE(c.name, '')) LIKE ?2)
+         ORDER BY s.date DESC, s.invoice_no DESC
+         LIMIT ?3"
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![q, like_pat, lim], |row| {
+            Ok(ReturnableInvoiceSummary {
+                invoice_no: row.get(0)?,
+                date: row.get(1)?,
+                party_id: row.get(2)?,
+                party_name: row.get(3)?,
+                total_amount: row.get(4)?,
+                supplier_invoice_no: row.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(rows.flatten().collect())
+}
+
+pub fn get_invoice_for_return_inner(
+    conn: &Connection,
+    invoice_no: &str,
+    return_type: &str,
+) -> Result<InvoiceForReturnDetails, String> {
+    let clean_inv = invoice_no.trim();
+    let is_purchase_return = return_type == "debit_note" || return_type == "purchase";
+    let (hdr_tbl, party_col, line_tbl, note_hdr_tbl, note_line_tbl) = if is_purchase_return {
+        ("purchases", "supplier_id", "purchase_lines", "debit_notes", "debit_note_lines")
+    } else {
+        ("sales", "customer_id", "sale_lines", "credit_notes", "credit_note_lines")
+    };
+
+    let (inv_no, date, party_id, party_name): (String, String, i64, String) = conn
+        .query_row(
+            &format!(
+                "SELECT h.invoice_no, h.date, h.{}, COALESCE(p.name, 'Party')
+                 FROM {} h
+                 LEFT JOIN parties p ON p.id = h.{}
+                 WHERE TRIM(h.invoice_no) = ?1 COLLATE NOCASE
+                   AND COALESCE(h.status, 'active') <> 'cancelled'
+                 LIMIT 1",
+                party_col, hdr_tbl, party_col
+            ),
+            rusqlite::params![clean_inv],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .map_err(|e| format!("Invoice '{}' not found: {}", clean_inv, e))?;
+
+    let godown_id: Option<i64> = conn
+        .query_row(
+            "SELECT godown_id FROM stock_ledger WHERE ref_id = ?1 LIMIT 1",
+            rusqlite::params![&inv_no],
+            |r| r.get(0),
+        )
+        .ok();
+
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT l.item_id, COALESCE(i.name, 'Item'), l.qty, l.unit, l.rate,
+                    COALESCE(l.gst_rate, i.gst_rate), l.batch_no, COALESCE(l.expiry, b.expiry),
+                    COALESCE((
+                        SELECT SUM(nl.qty)
+                        FROM {} nl
+                        JOIN {} nh ON nh.invoice_no = nl.invoice_no
+                        WHERE nh.original_invoice_no = l.invoice_no
+                          AND COALESCE(nh.status, 'active') <> 'cancelled'
+                          AND nl.item_id = l.item_id
+                          AND COALESCE(nl.batch_no, '') = COALESCE(l.batch_no, '')
+                    ), 0) AS returned_qty
+             FROM {} l
+             LEFT JOIN items i ON i.id = l.item_id
+             LEFT JOIN batches b ON b.item_id = l.item_id AND b.batch_no = l.batch_no
+             WHERE l.invoice_no = ?1",
+            note_line_tbl, note_hdr_tbl, line_tbl
+        ))
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(rusqlite::params![&inv_no], |row| {
+            let qty: i64 = row.get(2)?;
+            let returned: i64 = row.get(8)?;
+            let max_ret = (qty - returned).max(0);
+            Ok(ReturnableInvoiceLine {
+                item_id: row.get(0)?,
+                item_name: row.get(1)?,
+                qty,
+                max_returnable_qty: max_ret,
+                unit: row.get(3)?,
+                rate: row.get(4)?,
+                gst_rate: row.get(5)?,
+                batch_no: row.get(6)?,
+                expiry: row.get(7)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(InvoiceForReturnDetails {
+        invoice_no: inv_no,
+        date,
+        party_id,
+        party_name,
+        godown_id,
+        lines: rows.flatten().collect(),
+    })
+}
+
+#[command]
+pub fn get_returnable_invoices_cmd(
+    app: AppHandle,
+    invoice_type: String,
+    query: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<ReturnableInvoiceSummary>, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_returnable_invoices_cmd")?;
+    get_returnable_invoices_inner(&conn, &invoice_type, query.as_deref(), limit)
+}
+
+#[command]
+pub fn get_invoice_for_return_cmd(
+    app: AppHandle,
+    invoice_no: String,
+    return_type: String,
+) -> Result<InvoiceForReturnDetails, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_invoice_for_return_cmd")?;
+    get_invoice_for_return_inner(&conn, &invoice_no, &return_type)
+}
+
 
 
 

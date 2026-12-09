@@ -350,7 +350,7 @@ export function Sidebar({
               : item.id === "Purchase"
               ? "F9"
               : item.id === "Payment"
-              ? "F6"
+              ? "Alt+5"
               : `Alt+${navIdx + 1}`;
           const isBillBlocked =
             item.id === "Sale" &&

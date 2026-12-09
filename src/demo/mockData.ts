@@ -69,21 +69,21 @@ export const DEMO_ITEMS: Item[] = [
     name: "यूरिया (नीम कोटेड 45kg)",
     base_unit: "बोरी",
     hsn: "31021000",
-    gst_rate: 5,
+    gst_rate: 5000,
   },
   {
     id: 2,
     name: "डीएपी 18:46:0 (इफको 50kg)",
     base_unit: "बोरी",
     hsn: "31053000",
-    gst_rate: 5,
+    gst_rate: 5000,
   },
   {
     id: 3,
     name: "एमओपी पोटाश (चंबल 50kg)",
     base_unit: "बोरी",
     hsn: "31042000",
-    gst_rate: 5,
+    gst_rate: 5000,
   },
   {
     id: 4,
@@ -104,14 +104,14 @@ export const DEMO_ITEMS: Item[] = [
     name: "क्लोरोपाइरीफॉस 20% EC (1L)",
     base_unit: "लीटर",
     hsn: "38089191",
-    gst_rate: 18,
+    gst_rate: 18000,
   },
   {
     id: 7,
     name: "ज़िंक सल्फेट 33% (मोनो 5kg)",
     base_unit: "पैकेट",
     hsn: "28332990",
-    gst_rate: 12,
+    gst_rate: 12000,
   },
 ];
 

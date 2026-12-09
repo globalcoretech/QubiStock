@@ -8245,3 +8245,88 @@ fn test_milestone1_credit_note_debit_note_and_writeoff() {
     ).unwrap();
     assert_eq!(wo_audit_count, 1);
 }
+
+#[test]
+fn test_v0114_returnable_invoices_and_max_returnable_qty() {
+    use crate::commands::{get_invoice_for_return_inner, get_returnable_invoices_inner};
+    use crate::invoice::{save_credit_note_inner, save_invoice, InvoiceLine, InvoicePayload, NotePayload};
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", []).unwrap();
+    conn.execute("INSERT INTO items (id, name, category, hsn, gst_rate, base_unit) VALUES (1, 'DAP', 'fertilizer', '3105', 5000, 'bag')", []).unwrap();
+    conn.execute("INSERT INTO parties (id, name, type, category) VALUES (2, 'Agro Depot', 'supplier', 'regular')", []).unwrap();
+    conn.execute("INSERT INTO parties (id, name, type, category) VALUES (3, 'Mohan Farmer', 'customer', 'unregistered')", []).unwrap();
+
+    save_invoice(&mut conn, InvoicePayload {
+        invoice_no: "PUR/26-27/0001".to_string(),
+        date: "2026-12-01".to_string(),
+        party_id: 2,
+        godown_id: 1,
+        type_: "purchase".to_string(),
+        supplier_invoice_no: Some("SUP-10".to_string()),
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 10_000,
+            unit: "bag".to_string(),
+            rate: 100_000,
+            taxable: 1_000_000,
+            batch_no: Some("DAP-B1".to_string()),
+            expiry: Some("2027-08-31".to_string()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }).unwrap();
+
+    save_invoice(&mut conn, InvoicePayload {
+        invoice_no: "KK/26-27/0001".to_string(),
+        date: "2026-12-05".to_string(),
+        party_id: 3,
+        godown_id: 1,
+        type_: "sale".to_string(),
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 6_000,
+            unit: "bag".to_string(),
+            rate: 120_000,
+            taxable: 720_000,
+            batch_no: Some("DAP-B1".to_string()),
+            expiry: None,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }).unwrap();
+
+    let sales_list = get_returnable_invoices_inner(&conn, "sale", Some("Mohan"), Some(20)).unwrap();
+    assert_eq!(sales_list.len(), 1);
+    assert_eq!(sales_list[0].invoice_no, "KK/26-27/0001");
+
+    let details_before = get_invoice_for_return_inner(&conn, "KK/26-27/0001", "credit_note").unwrap();
+    assert_eq!(details_before.party_id, 3);
+    assert_eq!(details_before.lines.len(), 1);
+    assert_eq!(details_before.lines[0].max_returnable_qty, 6_000);
+    assert_eq!(details_before.lines[0].batch_no.as_deref(), Some("DAP-B1"));
+    assert_eq!(details_before.lines[0].expiry.as_deref(), Some("2027-08-31"));
+
+    // Return 2 bags via Credit Note
+    save_credit_note_inner(&mut conn, NotePayload {
+        invoice_no: None,
+        date: "2026-12-08".to_string(),
+        party_id: 3,
+        godown_id: 1,
+        original_invoice_no: Some("KK/26-27/0001".to_string()),
+        reason: Some("Partial return".to_string()),
+        shop_state: None,
+        lines: vec![InvoiceLine {
+            item_id: 1,
+            qty: 2_000,
+            unit: "bag".to_string(),
+            rate: 120_000,
+            taxable: 240_000,
+            batch_no: Some("DAP-B1".to_string()),
+            ..Default::default()
+        }],
+    }, Some("owner")).unwrap();
+
+    let details_after = get_invoice_for_return_inner(&conn, "KK/26-27/0001", "credit_note").unwrap();
+    assert_eq!(details_after.lines[0].max_returnable_qty, 4_000);
+}

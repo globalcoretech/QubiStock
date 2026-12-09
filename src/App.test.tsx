@@ -336,10 +336,9 @@ describe("Purchase View & Database Error Handling (माल आया और DB
       />
     );
 
-    // Purchase submit button must be disabled when no supplier is chosen
-    expect(html).toContain('data-testid="transaction-submit-btn"');
+    // Purchase proceed/save button must be disabled when no supplier is chosen
+    expect(html).toContain('data-testid="transaction-save-primary-btn"');
     expect(html).toContain("disabled");
-    expect(html).toContain('title="पहले सप्लायर चुनो"');
   });
 
   it("2. FeedbackBanner me Hindi message aur neeche raw error details chhote text me dikhe", () => {

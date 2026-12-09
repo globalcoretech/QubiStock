@@ -822,6 +822,12 @@ export function setupDemoMocks() {
       case "get_expiry_writeoff_report_cmd":
         return [];
 
+      case "get_returnable_invoices_cmd":
+        return [];
+
+      case "get_invoice_for_return_cmd":
+        return null;
+
       default:
         console.warn(`[mockInvoke] Unhandled command: ${cmd}`, payload);
         return null;

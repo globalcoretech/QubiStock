@@ -21,10 +21,14 @@ import { useAppVersion } from "../utils/appVersion";
 interface LoginModalProps {
   onLoginSuccess: (user: SessionUser) => void;
   onExitApp?: () => void;
+  lang?: "hi" | "en";
 }
 
-export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitApp }) => {
+export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitApp, lang: propLang }) => {
   const appVersion = useAppVersion();
+  const lang: "hi" | "en" =
+    propLang ||
+    (typeof window !== "undefined" && localStorage.getItem("krishi_lang") === "en" ? "en" : "hi");
   const [users, setUsers] = useState<UserInfo[]>([]);
 
   // Saved / remembered usernames in localStorage
@@ -498,19 +502,25 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
             <div className="bg-slate-900 text-white p-5 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-300">
                   <Shield className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold">व्यवस्थापक खाता रिकवरी</h3>
-                  <p className="text-xs text-slate-400">Owner Account Recovery with Recovery Key</p>
+                  <h3 className="text-base font-bold text-white">
+                    {lang === "hi" ? "व्यवस्थापक खाता रिकवरी" : "Owner Account Recovery"}
+                  </h3>
+                  <p className="text-xs text-slate-200">
+                    {lang === "hi"
+                      ? "रिकवरी कुंजी से नया पासवर्ड सेट करें"
+                      : "Reset owner password with your Recovery Key"}
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowForgotModal(false)}
-                className="text-slate-400 hover:text-white text-lg font-bold p-1 cursor-pointer"
-                title="बंद करें (Close)"
+                className="text-slate-200 hover:text-white text-lg font-bold p-1 cursor-pointer"
+                title={lang === "hi" ? "बंद करें" : "Close"}
               >
                 ✕
               </button>
@@ -526,12 +536,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
             {!forgotSuccessNewKey ? (
               <form onSubmit={handleResetWithRecoveryKey} className="p-6 space-y-4">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  व्यवस्थापक सेटअप के समय दी गई रिकवरी कुंजी दर्ज करें और अपना नया पासवर्ड सेट करें। इससे आपका यूज़रनेम भी वापस मिल जाएगा।
+                  {lang === "hi"
+                    ? "व्यवस्थापक सेटअप के समय दी गई रिकवरी कुंजी दर्ज करें और अपना नया पासवर्ड सेट करें। इससे आपका यूज़रनेम भी वापस मिल जाएगा।"
+                    : "Enter the recovery key generated during owner setup and set a new password. Your owner username will also be restored."}
                 </p>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1 uppercase tracking-wide">
-                    रिकवरी कुंजी / Recovery Key <span className="text-red-500">*</span>
+                    {lang === "hi" ? "रिकवरी कुंजी" : "Recovery Key"} <span className="text-red-500">*</span>
                   </label>
                   <input
                     data-testid="recovery-key-input"
@@ -540,13 +552,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
                     value={recoveryKey}
                     onChange={(e) => setRecoveryKey(e.target.value)}
                     placeholder="RK-XXXX-XXXX-XXXX-XXXX"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm uppercase text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1 uppercase tracking-wide">
-                    नया पासवर्ड / New Password <span className="text-red-500">*</span>
+                    {lang === "hi" ? "नया पासवर्ड" : "New Password"} <span className="text-red-500">*</span>
                   </label>
                   <input
                     data-testid="recovery-new-password-input"
@@ -556,13 +568,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1 uppercase tracking-wide">
-                    पासवर्ड पुष्टि / Confirm Password <span className="text-red-500">*</span>
+                    {lang === "hi" ? "पासवर्ड पुष्टि" : "Confirm Password"} <span className="text-red-500">*</span>
                   </label>
                   <input
                     data-testid="recovery-confirm-password-input"
@@ -572,7 +584,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
                     value={confirmNewPassword}
                     onChange={(e) => setConfirmNewPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
 
@@ -582,7 +594,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
                     onClick={() => setShowForgotModal(false)}
                     className="flex-1 py-2.5 border border-slate-300 rounded-xl text-slate-700 hover:bg-slate-50 text-sm font-medium cursor-pointer"
                   >
-                    रद्द करें / Cancel
+                    {lang === "hi" ? "रद्द करें" : "Cancel"}
                   </button>
                   <button
                     type="submit"
@@ -590,35 +602,45 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
                     disabled={loading}
                     className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-medium shadow-sm disabled:opacity-50 cursor-pointer"
                   >
-                    {loading ? "रीसेट हो रहा है..." : "पासवर्ड बदलें / Reset"}
+                    {loading
+                      ? lang === "hi"
+                        ? "रीसेट हो रहा है..."
+                        : "Resetting..."
+                      : lang === "hi"
+                      ? "पासवर्ड बदलें"
+                      : "Reset Password"}
                   </button>
                 </div>
               </form>
             ) : (
               <div className="p-6 space-y-4">
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-medium">
-                  पासवर्ड सफलतापूर्वक रीसेट हो गया है!
+                  {lang === "hi" ? "पासवर्ड सफलतापूर्वक रीसेट हो गया है!" : "Password reset successfully!"}
                 </div>
 
                 {/* Recovered Owner Username Announcement Box */}
                 {recoveredOwnerName && (
                   <div className="p-3.5 bg-emerald-100 border border-emerald-300 rounded-xl space-y-1 text-emerald-950">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
-                      व्यवस्थापक यूज़रनेम (Owner Username):
+                      {lang === "hi" ? "व्यवस्थापक यूज़रनेम" : "Owner Username"}:
                     </div>
                     <div className="text-base font-extrabold text-emerald-900 flex items-center gap-2">
                       <User className="w-4 h-4 text-emerald-700 shrink-0" />
                       <span data-testid="recovered-owner-username-text">{recoveredOwnerName}</span>
                     </div>
                     <div className="text-[11px] text-emerald-700 font-medium">
-                      यह यूज़रनेम लॉगिन बॉक्स में अपने आप भर दिया गया है।
+                      {lang === "hi"
+                        ? "यह यूज़रनेम लॉगिन बॉक्स में अपने आप भर दिया गया है।"
+                        : "This username has been auto-filled in the login form."}
                     </div>
                   </div>
                 )}
 
                 <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-700">यह आपकी नई रिकवरी कुंजी है (New Key):</div>
-                  <div className="p-3 bg-slate-900 text-emerald-400 font-mono text-center text-sm rounded-xl tracking-wider select-all border border-slate-700">
+                  <div className="text-xs font-semibold text-slate-700">
+                    {lang === "hi" ? "यह आपकी नई रिकवरी कुंजी है:" : "Your New Recovery Key:"}
+                  </div>
+                  <div className="p-3 bg-slate-900 text-emerald-300 font-mono text-center text-sm rounded-xl tracking-wider select-all border border-slate-700">
                     <span data-testid="new-generated-recovery-key-text">{forgotSuccessNewKey}</span>
                   </div>
                 </div>
@@ -630,7 +652,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onExitAp
                     className="flex-1 py-2 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     {copiedNewKey ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedNewKey ? "कॉपी हो गया!" : "कॉपी करें / Copy"}
+                    {copiedNewKey
+                      ? lang === "hi"
+                        ? "कॉपी हो गया!"
+                        : "Copied!"
+                      : lang === "hi"
+                      ? "कॉपी करें"
+                      : "Copy"}
                   </button>
 
                   <button

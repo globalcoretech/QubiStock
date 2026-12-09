@@ -9,6 +9,7 @@ interface AddPartyModalProps {
   onClose: () => void;
   onSuccess: (newPartyId: number) => void;
   defaultType?: "customer" | "supplier" | "both";
+  initialName?: string;
   t: Translations;
 }
 
@@ -17,6 +18,7 @@ export function AddPartyModal({
   onClose,
   onSuccess,
   defaultType = "customer",
+  initialName = "",
   t,
 }: AddPartyModalProps) {
   const [name, setName] = useState("");
@@ -29,7 +31,7 @@ export function AddPartyModal({
 
   useEffect(() => {
     if (isOpen) {
-      setName("");
+      setName(initialName || "");
       setPartyType(defaultType);
       setCategory("unregistered");
       setGstin("");
@@ -37,7 +39,7 @@ export function AddPartyModal({
       setPhone("");
       setErrorMsg("");
     }
-  }, [isOpen, defaultType]);
+  }, [isOpen, defaultType, initialName]);
 
   useEffect(() => {
     if (!isOpen) return;

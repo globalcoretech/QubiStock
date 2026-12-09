@@ -211,7 +211,7 @@ describe("Auth & Role Security Frontend Tests", () => {
 
       // Verification: Recovered owner username is prominently shown!
       expect(container.textContent).toContain("uday singh");
-      expect(container.textContent).toContain("व्यवस्थापक यूज़रनेम (Owner Username)");
+      expect(container.textContent).toContain("व्यवस्थापक यूज़रनेम");
       expect(container.textContent).toContain("RK-NEW-KEY-8888-9999");
       expect(localStorage.getItem("krishi_last_username")).toBe("uday singh");
     });

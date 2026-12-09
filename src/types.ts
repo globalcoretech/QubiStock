@@ -909,3 +909,33 @@ export interface ExpiryWriteoffReportRow {
   loss_paise: number;
   reason?: string | null;
 }
+
+export interface ReturnableInvoiceSummary {
+  invoice_no: string;
+  date: string;
+  party_id: number;
+  party_name: string;
+  total_amount: number;
+  supplier_invoice_no?: string | null;
+}
+
+export interface ReturnableInvoiceLine {
+  item_id: number;
+  item_name: string;
+  qty: number; // milli-units
+  max_returnable_qty: number; // milli-units
+  unit: string;
+  rate: number; // paise
+  gst_rate?: number | null;
+  batch_no?: string | null;
+  expiry?: string | null;
+}
+
+export interface InvoiceForReturnDetails {
+  invoice_no: string;
+  date: string;
+  party_id: number;
+  party_name: string;
+  godown_id?: number | null;
+  lines: ReturnableInvoiceLine[];
+}

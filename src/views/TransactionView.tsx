@@ -12,6 +12,8 @@ import {
   PosVoucherMode,
   BatchInfo,
   ExpiredBatchInfo,
+  ReturnableInvoiceSummary,
+  InvoiceForReturnDetails,
 } from "../types";
 import { Translations, Language } from "../i18n";
 import { formatCurrency } from "../utils/formatters";
@@ -33,6 +35,43 @@ import {
   X,
   AlertCircle,
 } from "../components/icons";
+
+function normalizeExpiryInput(raw: string): string {
+  const s = raw.trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  // MM/YY or MM-YY -> last day of month YYYY-MM-DD
+  const mmyy = s.match(/^(\d{1,2})[\/\-](\d{2})$/);
+  if (mmyy) {
+    const mm = parseInt(mmyy[1], 10);
+    const yy = 2000 + parseInt(mmyy[2], 10);
+    if (mm >= 1 && mm <= 12) {
+      const lastDay = new Date(yy, mm, 0).getDate();
+      return `${yy}-${String(mm).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+    }
+  }
+  // MM/YYYY or MM-YYYY -> last day of month YYYY-MM-DD
+  const mmyyyy = s.match(/^(\d{1,2})[\/\-](\d{4})$/);
+  if (mmyyyy) {
+    const mm = parseInt(mmyyyy[1], 10);
+    const yyyy = parseInt(mmyyyy[2], 10);
+    if (mm >= 1 && mm <= 12) {
+      const lastDay = new Date(yyyy, mm, 0).getDate();
+      return `${yyyy}-${String(mm).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+    }
+  }
+  // DD-MM-YYYY or DD/MM/YYYY -> YYYY-MM-DD
+  const ddmmyyyy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (ddmmyyyy) {
+    const dd = parseInt(ddmmyyyy[1], 10);
+    const mm = parseInt(ddmmyyyy[2], 10);
+    const yyyy = parseInt(ddmmyyyy[3], 10);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    }
+  }
+  return s;
+}
 
 interface TransactionViewProps {
   type: "purchase" | "sale";
@@ -138,6 +177,9 @@ export function TransactionView({
 
   const [originalInvoiceNo, setOriginalInvoiceNo] = useState("");
   const [noteReason, setNoteReason] = useState("");
+  const [returnableInvoices, setReturnableInvoices] = useState<ReturnableInvoiceSummary[]>([]);
+  const [cashReceivedRupees, setCashReceivedRupees] = useState("");
+  const [selectedPrintMode, setSelectedPrintMode] = useState<"with_tax" | "without_tax" | "none">("with_tax");
 
   const [showPurchaseImport, setShowPurchaseImport] = useState(false);
   const [importedMissingParty, setImportedMissingParty] = useState<{ name: string; gstin?: string } | null>(null);
@@ -277,6 +319,7 @@ export function TransactionView({
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [itemModalInitialName, setItemModalInitialName] = useState("");
   const [itemModalTargetRow, setItemModalTargetRow] = useState<number | null>(null);
+  const [partyModalInitialName, setPartyModalInitialName] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
   const pendingFocusRowRef = useRef<number | null>(null);
 
@@ -471,7 +514,79 @@ export function TransactionView({
     } catch (e) {
       console.error("get_parties_cmd error:", e);
     }
+
+    if (isNoteMode) {
+      try {
+        const invList = await invoke<ReturnableInvoiceSummary[]>("get_returnable_invoices_cmd", {
+          invoiceType: isDebitNote ? "purchase" : "sale",
+          query: null,
+          limit: 50,
+        });
+        setReturnableInvoices(Array.isArray(invList) ? invList : []);
+      } catch {
+        setReturnableInvoices([]);
+      }
+    }
   };
+
+  const handleSelectOriginalBill = async (invNo: string) => {
+    setOriginalInvoiceNo(invNo);
+    if (!invNo.trim()) return;
+    try {
+      const details = await invoke<InvoiceForReturnDetails>("get_invoice_for_return_cmd", {
+        invoiceNo: invNo.trim(),
+        returnType: activeMode,
+      });
+      if (!details) return;
+      if (details.party_id) setPartyId(details.party_id.toString());
+      if (details.godown_id) setGodownId(details.godown_id.toString());
+      if (details.lines && details.lines.length > 0) {
+        setLines(
+          details.lines.map((l) => ({
+            itemId: l.item_id.toString(),
+            qty: ((l.max_returnable_qty ?? l.qty) / 1000).toString(),
+            maxReturnableQty: (l.max_returnable_qty ?? l.qty) / 1000,
+            unit: l.unit,
+            rate: (l.rate / 100).toString(),
+            gst: l.gst_rate ? l.gst_rate / 1000 : 0,
+            batchNo: l.batch_no || "",
+            expiry: l.expiry || "",
+            batches: l.batch_no
+              ? [
+                  {
+                    item_id: l.item_id,
+                    item_name: l.item_name,
+                    base_unit: l.unit,
+                    godown_id: details.godown_id || parseInt(godownId || "1", 10),
+                    batch_no: l.batch_no,
+                    expiry: l.expiry || null,
+                    qty_base: l.max_returnable_qty ?? l.qty,
+                    cost_per_base_unit: l.rate,
+                    is_expired: false,
+                  },
+                ]
+              : [],
+            availableStock: l.max_returnable_qty ?? l.qty,
+            lastRates: null,
+          }))
+        );
+        setLinesPage(1);
+        setTimeout(() => {
+          const qty0 = formRef.current?.querySelector(`[data-row-qty="0"]`) as HTMLInputElement | null;
+          qty0?.focus();
+          qty0?.select();
+        }, 60);
+      }
+    } catch (err: any) {
+      setFeedback({ message: String(err), isError: true });
+    }
+  };
+
+  useEffect(() => {
+    if (isActive && isNoteMode) {
+      setTimeout(() => document.getElementById("return-original-bill-picker")?.focus(), 80);
+    }
+  }, [isActive, activeMode]);
 
   useEffect(() => {
     loadAllData();
@@ -834,7 +949,7 @@ export function TransactionView({
         sgst,
         igst,
         batch_no: l.batchNo?.trim() ? l.batchNo.trim() : null,
-        expiry: l.expiry?.trim() ? l.expiry.trim() : null,
+        expiry: l.expiry?.trim() ? normalizeExpiryInput(l.expiry) : null,
       };
     });
 
@@ -961,6 +1076,7 @@ export function TransactionView({
         },
       ]);
       setPaidAmountRupees("");
+      setCashReceivedRupees("");
       setPaymentMode("cash");
       setSupplierInvoiceNo("");
       setOriginalInvoiceNo("");
@@ -1056,7 +1172,7 @@ export function TransactionView({
         return;
       }
     }
-    document.getElementById(`${type}-payment-mode-${paymentMode}`)?.focus();
+    handleInitiateSaveWithMode(isSale ? selectedPrintMode : "none");
   };
 
   useEffect(() => {
@@ -1089,19 +1205,27 @@ export function TransactionView({
       }
 
       if (isConfirmModalOpen) {
+        const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+        const activeId = (document.activeElement as HTMLElement | null)?.id || "";
         if (e.key === "Escape") {
           e.preventDefault();
           setIsConfirmModalOpen(false);
         } else if (e.key === "Enter") {
+          if (activeId === `${type}-payment-mode-credit`) {
+            return; // button onKeyDown moves focus to credit paid amount
+          }
+          if (activeId.startsWith(`${type}-print-mode-`) || activeId === "sale-cash-received" || activeId === `${type}-credit-paid-amount` || activeId.startsWith(`${type}-payment-mode-`)) {
+            return; // let element handler confirm
+          }
           e.preventDefault();
-          handleFinalConfirmSave(isSale ? pendingTaxMode : "none");
-        } else if (isSale && e.key === "1") {
+          handleFinalConfirmSave(isSale ? selectedPrintMode : "none");
+        } else if (isSale && activeTag !== "INPUT" && e.key === "1") {
           e.preventDefault();
           handleFinalConfirmSave("with_tax");
-        } else if (isSale && e.key === "2") {
+        } else if (isSale && activeTag !== "INPUT" && e.key === "2") {
           e.preventDefault();
           handleFinalConfirmSave("without_tax");
-        } else if (isSale && e.key === "3") {
+        } else if (isSale && activeTag !== "INPUT" && e.key === "3") {
           e.preventDefault();
           handleFinalConfirmSave("whatsapp");
         }
@@ -1133,13 +1257,13 @@ export function TransactionView({
       } else if (isExpiryWriteoff && e.altKey && (e.key === "l" || e.key === "L")) {
         e.preventDefault();
         loadExpiredBatches();
-      } else if (!onVoucherModeChange && (e.ctrlKey || e.metaKey) && e.key === "F8") {
+      } else if (!onVoucherModeChange && (((e.ctrlKey || e.metaKey) && e.key === "F8") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F4"))) {
         e.preventDefault();
         switchVoucherMode("credit_note");
-      } else if (!onVoucherModeChange && (e.ctrlKey || e.metaKey) && e.key === "F9") {
+      } else if (!onVoucherModeChange && (((e.ctrlKey || e.metaKey) && e.key === "F9") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F5"))) {
         e.preventDefault();
         switchVoucherMode("debit_note");
-      } else if (!onVoucherModeChange && (e.ctrlKey || e.metaKey) && (e.key === "e" || e.key === "E")) {
+      } else if (!onVoucherModeChange && (((e.ctrlKey || e.metaKey) && (e.key === "e" || e.key === "E")) || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F6"))) {
         e.preventDefault();
         switchVoucherMode("expiry_writeoff");
       } else if (!onVoucherModeChange && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F8") {
@@ -1164,21 +1288,24 @@ export function TransactionView({
       } else if (e.altKey && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
         addLine();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.key === "s" || e.key === "S")) {
+      } else if (
+        (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F10") ||
+        ((e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.key === "s" || e.key === "S"))
+      ) {
         e.preventDefault();
-        handleInitiateSaveWithMode(isSale ? "with_tax" : "none");
+        handleInitiateSaveWithMode(isSale ? selectedPrintMode : "none");
       }
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [isActive, type, activeMode, lines, items, partyId, godownId, invoiceNo, supplierInvoiceNo, supplierInvoiceDate, date, isBillBlocked, hasOversell, isConfirmModalOpen, pendingTaxMode, paymentMode, showScreenConfig, discountConfig, originalInvoiceNo, noteReason]);
+  }, [isActive, type, activeMode, lines, items, partyId, godownId, invoiceNo, supplierInvoiceNo, supplierInvoiceDate, date, isBillBlocked, hasOversell, isConfirmModalOpen, pendingTaxMode, selectedPrintMode, paymentMode, showScreenConfig, discountConfig, originalInvoiceNo, noteReason]);
 
   const posModes: { mode: PosVoucherMode; label: string; shortcut: string; activeCls: string }[] = [
     { mode: "sale", label: "Sale", shortcut: "F8", activeCls: "bg-emerald-600 text-white border-emerald-700" },
     { mode: "purchase", label: "Purchase", shortcut: "F9", activeCls: "bg-blue-600 text-white border-blue-700" },
-    { mode: "credit_note", label: "Credit Note", shortcut: "Ctrl+F8", activeCls: "bg-amber-600 text-white border-amber-700" },
-    { mode: "debit_note", label: "Debit Note", shortcut: "Ctrl+F9", activeCls: "bg-indigo-600 text-white border-indigo-700" },
-    { mode: "expiry_writeoff", label: "Expiry Write-Off", shortcut: "Ctrl+E", activeCls: "bg-rose-600 text-white border-rose-700" },
+    { mode: "credit_note", label: "Sales Return", shortcut: "F4", activeCls: "bg-amber-600 text-white border-amber-700" },
+    { mode: "debit_note", label: "Purchase Return", shortcut: "F5", activeCls: "bg-indigo-600 text-white border-indigo-700" },
+    { mode: "expiry_writeoff", label: "Expiry Write-Off", shortcut: "F6", activeCls: "bg-rose-600 text-white border-rose-700" },
   ];
 
   const modeTitle =
@@ -1701,11 +1828,11 @@ export function TransactionView({
         </div>
       )}
 
-      {/* 2. Main 2-Column Grid (Zero Vertical Page Scroll, 100% Fit) */}
-      <form ref={formRef} onSubmit={handleInitiateSave} className="grid grid-cols-12 gap-2.5 flex-1 min-h-0 overflow-hidden">
-        {/* Left Column: ग्राहक selection + Quick Item Search + 5-Line Table with Pagination (col-span-8) */}
+      {/* 2. Full-Width POS Workspace (100% Width Header + Item Table + Compact Bottom Summary Bar) */}
+      <form ref={formRef} onSubmit={handleInitiateSave} className="flex flex-col gap-2 flex-1 min-h-0 overflow-hidden">
+        {/* Full-Width Card: Party Selection + Item Table with Pagination */}
         <div
-          className="col-span-12 lg:col-span-8 h-full flex flex-col justify-between bg-surface border border-border rounded-panel p-3 min-h-0 overflow-hidden shadow-2xs"
+          className="flex-1 flex flex-col justify-between bg-surface border border-border rounded-panel p-3 min-h-0 overflow-hidden shadow-2xs"
           data-scroll="true"
         >
           {/* Top Row: Party Selection + Item Quick Search */}
@@ -1729,7 +1856,7 @@ export function TransactionView({
                     onClick={() => setIsPartyModalOpen(true)}
                     className="text-[11px] text-forest hover:underline font-bold"
                   >
-                    + {t.common.newParty}
+                    + {t.common.newParty} (F3)
                   </button>
                 </div>
                 <div data-testid="transaction-party-select">
@@ -1743,11 +1870,20 @@ export function TransactionView({
                       if (val) setImportedMissingParty(null);
                     }}
                     onBackspacePrev={() => document.getElementById(`${type}-godown-select`)?.focus()}
+                    onCreateNew={(typedName) => {
+                      setPartyModalInitialName(typedName);
+                      setIsPartyModalOpen(true);
+                    }}
+                    createNewLabel={(qText) =>
+                      lang === "hi"
+                        ? `+ नया जोड़ें "${qText}" (F3)`
+                        : `+ Create "${qText}" (F3)`
+                    }
                     onEnterNext={() => {
                       if (isPurchase) {
                         document.getElementById("purchase-supplier-inv")?.focus();
                       } else if (isNoteMode) {
-                        document.getElementById("note-original-inv")?.focus();
+                        document.getElementById("return-original-bill-picker")?.focus();
                       } else {
                         document.getElementById(`${type}-row-item-0`)?.focus();
                       }
@@ -1777,29 +1913,36 @@ export function TransactionView({
 
             {isNoteMode && (
               <>
-                <div className="sm:col-span-4">
+                <div className="sm:col-span-5">
                   <label className="text-[11px] font-bold text-muted uppercase tracking-wider block mb-1">
-                    Original Invoice No
+                    Original Bill (Auto-Load)
                   </label>
-                  <input
-                    id="note-original-inv"
-                    type="text"
+                  <SearchableSelect
+                    triggerId="return-original-bill-picker"
+                    acceptSelectedOnEnter
+                    options={returnableInvoices.map((inv) => ({
+                      value: inv.invoice_no,
+                      label: inv.supplier_invoice_no
+                        ? `${inv.invoice_no} (${inv.supplier_invoice_no})`
+                        : inv.invoice_no,
+                      subLabel: `${inv.party_name} • ${inv.date} • ${formatCurrency(inv.total_amount)}`,
+                    }))}
                     value={originalInvoiceNo}
-                    onChange={(e) => setOriginalInvoiceNo(e.target.value.toUpperCase())}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
+                    onChange={(val) => handleSelectOriginalBill(val)}
+                    onBackspacePrev={() => document.getElementById(`${type}-party-trigger`)?.focus()}
+                    onEnterNext={() => {
+                      const qty0 = formRef.current?.querySelector(`[data-row-qty="0"]`) as HTMLInputElement | null;
+                      if (originalInvoiceNo && qty0) {
+                        qty0.focus();
+                        qty0.select();
+                      } else {
                         document.getElementById("note-reason")?.focus();
-                      } else if (e.key === "Backspace" && !originalInvoiceNo) {
-                        e.preventDefault();
-                        document.getElementById(`${type}-party-trigger`)?.focus();
                       }
                     }}
-                    placeholder="e.g. KK/26-27/0001"
-                    className="w-full px-2.5 py-1.5 text-xs font-mono font-bold bg-paper border border-border rounded-lg focus:outline-none focus:border-forest"
+                    placeholder="Search bill no or party (Enter to load)..."
                   />
                 </div>
-                <div className="sm:col-span-4">
+                <div className="sm:col-span-3">
                   <label className="text-[11px] font-bold text-muted uppercase tracking-wider block mb-1">
                     Reason
                   </label>
@@ -1814,7 +1957,7 @@ export function TransactionView({
                         document.getElementById(`${type}-row-item-0`)?.focus();
                       } else if (e.key === "Backspace" && !noteReason) {
                         e.preventDefault();
-                        document.getElementById("note-original-inv")?.focus();
+                        document.getElementById("return-original-bill-picker")?.focus();
                       }
                     }}
                     placeholder="Return reason..."
@@ -1928,16 +2071,16 @@ export function TransactionView({
             <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-slate-100/90 sticky top-0 border-b border-slate-300 text-slate-700 font-bold z-10">
                 <tr className="divide-x divide-slate-300">
-                  <th className="py-2 px-2 w-8 text-center">#</th>
-                  <th className="py-2 px-2.5 w-4/12">
+                  <th className="py-2 px-2 w-10 text-center">#</th>
+                  <th className="py-2 px-2.5 min-w-[220px]">
                     {lang === "hi" ? "आइटम का नाम (लिखें या F2)" : "Item Name (Type or F2)"}
                   </th>
-                  <th className="py-2 px-2 w-28">Batch</th>
-                  {isPurchase && <th className="py-2 px-2 w-24">Expiry</th>}
-                  <th className="py-2 px-2 w-16 text-right">{t.salePurchase.itemsTableHeader.qty}</th>
-                  <th className="py-2 px-1.5 w-12 text-center">{t.common.unit}</th>
+                  <th className="py-2 px-2 w-32">Batch</th>
+                  {isPurchase && <th className="py-2 px-2 w-28">Expiry</th>}
+                  <th className="py-2 px-2 w-20 text-right">{t.salePurchase.itemsTableHeader.qty}</th>
+                  <th className="py-2 px-1.5 w-14 text-center">{t.common.unit}</th>
                   {!isExpiryWriteoff && (
-                    <th className="py-2 px-2 w-24 text-right">
+                    <th className="py-2 px-2.5 w-28 text-right">
                       {isSale || isCreditNote
                         ? t.salePurchase.itemsTableHeader.rate
                         : lang === "hi"
@@ -1946,11 +2089,11 @@ export function TransactionView({
                     </th>
                   )}
                   {discountConfig.enableNormalDiscount && !isExpiryWriteoff && (
-                    <th className="py-2 px-1.5 w-14 text-right">{lang === "hi" ? "छूट%" : "Disc%"}</th>
+                    <th className="py-2 px-2 w-16 text-right">{lang === "hi" ? "छूट%" : "Disc%"}</th>
                   )}
-                  {!isExpiryWriteoff && <th className="py-2 px-1.5 w-12 text-center">GST%</th>}
-                  {!isExpiryWriteoff && <th className="py-2 px-2.5 w-24 text-right">{t.common.total}</th>}
-                  <th className="py-2 px-1 w-8 text-center">×</th>
+                  {!isExpiryWriteoff && <th className="py-2 px-1.5 w-14 text-center">GST%</th>}
+                  {!isExpiryWriteoff && <th className="py-2 px-2.5 w-28 text-right">{t.common.total}</th>}
+                  <th className="py-2 px-1 w-9 text-center">×</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -2085,6 +2228,11 @@ export function TransactionView({
                                 {lang === "hi" ? "खरीदी:" : "Last:"} ₹{(l.lastRates.last_purchase.rate / 100).toFixed(0)}
                               </span>
                             )}
+                            {isPurchase && l.lastRates?.last_sale && (
+                              <span className="text-blue-700 font-semibold">
+                                Sale: ₹{(l.lastRates.last_sale.rate / 100).toFixed(0)}
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -2147,9 +2295,19 @@ export function TransactionView({
                             data-row-expiry={globalIdx}
                             value={l.expiry || ""}
                             onChange={(e) => updateLine(globalIdx, "expiry", e.target.value)}
+                            onBlur={(e) => {
+                              const norm = normalizeExpiryInput(e.target.value);
+                              if (norm !== (l.expiry || "")) {
+                                updateLine(globalIdx, "expiry", norm);
+                              }
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") {
                                 e.preventDefault();
+                                const norm = normalizeExpiryInput(l.expiry || "");
+                                if (norm !== (l.expiry || "")) {
+                                  updateLine(globalIdx, "expiry", norm);
+                                }
                                 const qtyEl = formRef.current?.querySelector(`[data-row-qty="${globalIdx}"]`) as HTMLInputElement | null;
                                 qtyEl?.focus();
                                 qtyEl?.select();
@@ -2160,7 +2318,7 @@ export function TransactionView({
                                 batchEl?.select();
                               }
                             }}
-                            placeholder="YYYY-MM-DD"
+                            placeholder="MM/YY"
                             className="w-full h-full px-1.5 py-2 text-xs font-mono font-semibold bg-transparent focus:bg-emerald-50/40 focus:outline-none"
                           />
                         </td>
@@ -2172,7 +2330,7 @@ export function TransactionView({
                           type="number"
                           step="0.01"
                           data-row-qty={globalIdx}
-                          className={`w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:outline-none ${
+                          className={`no-spinner w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:outline-none ${
                             isLineOversell
                               ? "bg-red-50 text-red-900"
                               : "focus:bg-emerald-50/40"
@@ -2183,7 +2341,10 @@ export function TransactionView({
                           onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => updateLine(globalIdx, "qty", e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                            if (e.key === "Delete" && lines.length > 1) {
+                              e.preventDefault();
+                              setLines((prev) => prev.filter((_, idx) => idx !== globalIdx));
+                            } else if (e.key === "Enter") {
                               e.preventDefault();
                               if (isExpiryWriteoff) {
                                 if (globalIdx === lines.length - 1 && l.itemId) {
@@ -2223,7 +2384,7 @@ export function TransactionView({
                             type="number"
                             step="0.01"
                             data-row-rate={globalIdx}
-                            className="w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
+                            className="no-spinner w-full h-full px-2 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
                             placeholder="0.00"
                             value={l.rate}
                             onFocus={(e) => e.currentTarget.select()}
@@ -2269,7 +2430,7 @@ export function TransactionView({
                             min="0"
                             max="100"
                             data-testid={`row-disc-${globalIdx}`}
-                            className="w-full h-full px-1.5 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
+                            className="no-spinner w-full h-full px-1.5 py-2 text-xs font-mono font-bold text-right bg-transparent focus:bg-emerald-50/40 focus:outline-none"
                             placeholder="0"
                             value={l.discPct || ""}
                             onChange={(e) => updateLine(globalIdx, "discPct", e.target.value)}
@@ -2343,66 +2504,45 @@ export function TransactionView({
           </div>
         </div>
 
-        {/* Right Column: Bill Summary + Settlement + Bada Submit Button (col-span-4) */}
+        {/* Compact Bottom Summary Bar (Full-Width) */}
         <div
-          className="col-span-12 lg:col-span-4 h-full flex flex-col justify-between bg-surface border border-border rounded-panel p-3 min-h-0 overflow-y-auto shadow-2xs"
-          data-scroll="true"
+          data-testid="pos-bottom-summary-bar"
+          className="bg-surface border border-border rounded-panel px-3.5 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-3 flex-shrink-0"
         >
-          {/* Top: Bold Hero Total Card (Emerald for Sale, Royal Blue for Purchase) */}
-          <div
-            className={`rounded-xl p-3 flex-shrink-0 space-y-1.5 text-white shadow-sm ${
-              isSale
-                ? "bg-gradient-to-br from-emerald-700 to-emerald-900"
-                : "bg-gradient-to-br from-blue-600 to-blue-800"
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold tracking-wider text-white/80">
-                {isSale
-                  ? lang === "hi"
-                    ? "कुल देय रकम (GRAND TOTAL)"
-                    : "GRAND TOTAL"
-                  : lang === "hi"
-                  ? "कुल खरीद रकम (PURCHASE TOTAL)"
-                  : "PURCHASE TOTAL"}
-              </span>
-              <span className="text-[11px] font-mono font-bold bg-white/15 px-1.5 py-0.5 rounded">
-                {lines.length} {lang === "hi" ? "मद" : "items"}
+          <div className="flex flex-wrap items-center gap-3 sm:gap-5 text-xs">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase text-muted">Items:</span>
+              <span className="px-2 py-0.5 rounded-md bg-slate-100 font-mono font-bold text-ink">
+                {lines.filter((l) => l.itemId).length || lines.length}
               </span>
             </div>
-            <div className="text-2xl sm:text-3xl font-serif font-bold num-tabular tracking-tight">
-              {formatCurrency(Math.round(grandTotalRupees * 100))}
-            </div>
-            <div className="pt-1.5 border-t border-white/20 grid grid-cols-2 gap-2 text-xs text-white/90">
-              <div className="flex justify-between">
-                <span className="text-white/75">{t.common.taxable}:</span>
-                <span className="font-mono font-bold">{formatCurrency(Math.round(totalTaxable * 100))}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-white/75">{isSale ? "GST:" : "GST ITC:"}</span>
-                <span className="font-mono font-bold">{formatCurrency(Math.round(totalGst * 100))}</span>
-              </div>
-            </div>
-            {discountConfig.enableNormalDiscount && totalItemDiscount > 0 && (
-              <div className="flex justify-between text-xs text-amber-200 font-semibold">
-                <span>{lang === "hi" ? "आइटम छूट:" : "Item Discount:"}</span>
-                <span className="font-mono">- {formatCurrency(Math.round(totalItemDiscount * 100))}</span>
-              </div>
-            )}
-          </div>
 
-          {(discountConfig.enableSchemeDiscount || discountConfig.enableTradeOfferDiscount) && (
-            <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5 flex-shrink-0 mt-1.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">6</span>
-                <span>{lang === "hi" ? "बिल छूट (F12 से बदलें)" : "Discounts (F12)"}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
+            {!isExpiryWriteoff && (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase text-muted">{t.common.taxable}:</span>
+                  <span className="font-mono font-bold text-ink">{formatCurrency(Math.round(totalTaxable * 100))}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase text-muted">{isSale ? "GST:" : "GST ITC:"}</span>
+                  <span className="font-mono font-bold text-ink">{formatCurrency(Math.round(totalGst * 100))}</span>
+                </div>
+                {(totalItemDiscount > 0 || schemeDiscVal > 0 || tradeDiscVal > 0) && (
+                  <div className="flex items-center gap-1.5 text-amber-800">
+                    <span className="text-[11px] font-bold uppercase">Discount:</span>
+                    <span className="font-mono font-bold">
+                      - {formatCurrency(Math.round((totalItemDiscount + schemeDiscVal + tradeDiscVal) * 100))}
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+
+            {(discountConfig.enableSchemeDiscount || discountConfig.enableTradeOfferDiscount) && !isExpiryWriteoff && (
+              <div className="flex items-center gap-2 pl-2 border-l border-border">
                 {discountConfig.enableSchemeDiscount && (
-                  <div>
-                    <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
-                      {lang === "hi" ? "स्कीम छूट (₹)" : "Scheme Disc (₹)"}
-                    </label>
+                  <div className="flex items-center gap-1">
+                    <label className="text-[10px] font-bold text-muted">Scheme (₹):</label>
                     <input
                       id={`${type}-scheme-disc`}
                       type="number"
@@ -2418,20 +2558,18 @@ export function TransactionView({
                             next?.focus();
                             next?.select();
                           } else {
-                            document.getElementById(`${type}-payment-mode-${paymentMode}`)?.focus();
+                            handleInitiateSaveWithMode(isSale ? selectedPrintMode : "none");
                           }
                         }
                       }}
                       placeholder="0"
-                      className="w-full px-2 py-1 border border-slate-300 bg-white rounded-lg text-right font-mono font-bold text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600"
+                      className="no-spinner w-16 px-1.5 py-0.5 border border-border bg-paper rounded text-right font-mono font-bold text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                 )}
                 {discountConfig.enableTradeOfferDiscount && (
-                  <div>
-                    <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
-                      {lang === "hi" ? "ट्रेड / ऑफ़र (₹)" : "Trade/Offer (₹)"}
-                    </label>
+                  <div className="flex items-center gap-1">
+                    <label className="text-[10px] font-bold text-muted">Trade (₹):</label>
                     <input
                       id={`${type}-trade-disc`}
                       type="number"
@@ -2442,395 +2580,420 @@ export function TransactionView({
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          document.getElementById(`${type}-payment-mode-${paymentMode}`)?.focus();
+                          handleInitiateSaveWithMode(isSale ? selectedPrintMode : "none");
                         }
                       }}
                       placeholder="0"
-                      className="w-full px-2 py-1 border border-slate-300 bg-white rounded-lg text-right font-mono font-bold text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600"
+                      className="no-spinner w-16 px-1.5 py-0.5 border border-border bg-paper rounded text-right font-mono font-bold text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                 )}
               </div>
-            </div>
-          )}
-
-          {/* Middle: Payment Mode Selection (3 Large Buttons) */}
-          <div className="py-1.5 flex-shrink-0 space-y-1.5 border-y border-border/80 my-1">
-            <label className="flex items-center gap-1.5 text-[11px] font-bold text-muted uppercase tracking-wider">
-              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">7</span>
-              <span>{t.common.paymentMode} *</span>
-              <span className="text-[10px] font-normal text-slate-400">(←/→, Enter)</span>
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(["cash", "credit", "upi_bank"] as const).map((modeKey, idx, arr) => {
-                const isSelected = paymentMode === modeKey;
-                const activeCls =
-                  modeKey === "cash"
-                    ? "bg-emerald-600 border-emerald-700 text-white shadow-xs"
-                    : modeKey === "credit"
-                    ? "bg-amber-600 border-amber-700 text-white shadow-xs"
-                    : "bg-blue-600 border-blue-700 text-white shadow-xs";
-                const label =
-                  modeKey === "cash"
-                    ? lang === "hi"
-                      ? "नकद"
-                      : "Cash"
-                    : modeKey === "credit"
-                    ? lang === "hi"
-                      ? "उधार"
-                      : "Credit"
-                    : lang === "hi"
-                    ? "बैंक/UPI"
-                    : "Bank/UPI";
-                return (
-                  <button
-                    key={modeKey}
-                    id={`${type}-payment-mode-${modeKey}`}
-                    type="button"
-                    onClick={() => setPaymentMode(modeKey)}
-                    onKeyDown={(e) => {
-                      if (e.key === "ArrowRight") {
-                        e.preventDefault();
-                        const nextMode = arr[(idx + 1) % arr.length];
-                        setPaymentMode(nextMode);
-                        document.getElementById(`${type}-payment-mode-${nextMode}`)?.focus();
-                      } else if (e.key === "ArrowLeft") {
-                        e.preventDefault();
-                        const prevMode = arr[(idx - 1 + arr.length) % arr.length];
-                        setPaymentMode(prevMode);
-                        document.getElementById(`${type}-payment-mode-${prevMode}`)?.focus();
-                      } else if (e.key === "Backspace") {
-                        e.preventDefault();
-                        if (discountConfig.enableTradeOfferDiscount) {
-                          document.getElementById(`${type}-trade-disc`)?.focus();
-                        } else if (discountConfig.enableSchemeDiscount) {
-                          document.getElementById(`${type}-scheme-disc`)?.focus();
-                        } else {
-                          document.getElementById(`${type}-row-item-${Math.max(0, lines.length - 1)}`)?.focus();
-                        }
-                      } else if (e.key === "Enter") {
-                        e.preventDefault();
-                        if (modeKey === "credit") {
-                          const paidEl = document.getElementById(`${type}-credit-paid-amount`) as HTMLInputElement | null;
-                          if (paidEl) {
-                            paidEl.focus();
-                            paidEl.select();
-                            return;
-                          }
-                        }
-                        if (lines.length > 0 && !isBillBlocked && !hasOversell) {
-                          handleInitiateSaveWithMode(isSale ? "with_tax" : "none");
-                        }
-                      }
-                    }}
-                    className={`py-2 px-1 text-center rounded-lg text-xs font-bold border transition-all focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                      isSelected ? activeCls : "bg-paper border-border text-ink hover:bg-forest/10"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {paymentMode === "credit" && (
-              <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                <div>
-                  <span className="text-[10px] text-muted font-bold uppercase block mb-0.5">
-                    {isSale
-                      ? lang === "hi"
-                        ? "प्राप्त रकम (₹)"
-                        : "Received Amount (₹)"
-                      : lang === "hi"
-                      ? "चुकाई रकम (₹)"
-                      : "Paid Amount (₹)"}
-                  </span>
-                  <input
-                    id={`${type}-credit-paid-amount`}
-                    type="number"
-                    step="0.01"
-                    className="w-full px-2 py-1.5 border border-border bg-paper rounded-lg font-mono font-bold text-ink focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    placeholder="0.00"
-                    value={paidAmountRupees}
-                    onFocus={(e) => e.currentTarget.select()}
-                    onWheel={(e) => e.currentTarget.blur()}
-                    onChange={(e) => setPaidAmountRupees(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        if (lines.length > 0 && !isBillBlocked && !hasOversell) {
-                          handleInitiateSaveWithMode(isSale ? "with_tax" : "none");
-                        }
-                      } else if (e.key === "Backspace" && !paidAmountRupees) {
-                        e.preventDefault();
-                        document.getElementById(`${type}-payment-mode-credit`)?.focus();
-                      }
-                    }}
-                  />
-                </div>
-                <div>
-                  <span className="text-[10px] text-muted font-bold uppercase block mb-0.5">
-                    {lang === "hi" ? "बाकी उधारी (₹)" : "Balance Due (₹)"}
-                  </span>
-                  <div className="px-2 py-1.5 bg-paper border border-border rounded-lg font-mono font-bold text-rose-700 truncate">
-                    {formatCurrency(
-                      Math.max(0, Math.round((grandTotalRupees - parseFloat(paidAmountRupees || "0")) * 100))
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {alteringInvoiceNo && (
-              <div className="pt-2 text-xs">
-                <label className="block text-[11px] font-bold text-amber-950 mb-0.5">
-                  {lang === "hi" ? "संशोधन का कारण (Reason for Alteration) *" : "Reason for Alteration *"}
-                </label>
-                <input
-                  type="text"
-                  required
-                  data-testid="alteration-reason-input"
-                  value={alterationReason}
-                  onChange={(e) => setAlterationReason(e.target.value)}
-                  placeholder={
-                    lang === "hi"
-                      ? "उदा. मात्रा में भूल सुधार, रेट संशोधन, पार्टी का अनुरोध..."
-                      : "e.g. Corrected quantity, adjusted price, party request..."
-                  }
-                  className="w-full px-2 py-1.5 border-2 border-amber-400 bg-amber-50/60 rounded-lg font-bold text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500 text-xs"
-                />
-              </div>
             )}
           </div>
 
-          {/* Bottom: Action Buttons */}
-          <div className="flex-shrink-0 pt-1 space-y-1.5">
-            {isSale ? (
-              <div className="space-y-1.5">
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="transaction-submit-with-tax-btn"
-                    onClick={() => handleInitiateSaveWithMode("with_tax")}
-                    disabled={lines.length === 0 || hasOversell || isBillBlocked || Boolean(alterationLoadError) || (alteringInvoiceNo ? !alterationReason.trim() : false)}
-                    className={`min-h-[44px] ${
-                      isBillBlocked
-                        ? "bg-slate-400 cursor-not-allowed opacity-60"
-                        : alteringInvoiceNo
-                        ? "bg-amber-700 hover:bg-amber-800"
-                        : "bg-emerald-700 hover:bg-emerald-800"
-                    } disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm rounded-xl shadow-md flex flex-col items-center justify-center gap-0.5 transition-all hover:scale-[1.01] active:scale-[0.99]`}
-                    title={lang === "hi" ? "टैक्स विवरण (GST, HSN) सहित पक्का बिल बनाएं व प्रिंट करें" : "Save and print Tax Invoice (GST)"}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Printer size={15} />
-                      <span>
-                        {alteringInvoiceNo
-                          ? lang === "hi"
-                            ? "संशोधन सहेजें व GST प्रिंट"
-                            : "Save & Print GST"
-                          : lang === "hi"
-                          ? "टैक्स सहित प्रिंट"
-                          : "Print With GST"}
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-normal opacity-90">
-                      {lang === "hi" ? "(GST बिल)" : "(Tax Invoice)"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="transaction-submit-without-tax-btn"
-                    onClick={() => handleInitiateSaveWithMode("without_tax")}
-                    disabled={lines.length === 0 || hasOversell || isBillBlocked || Boolean(alterationLoadError) || (alteringInvoiceNo ? !alterationReason.trim() : false)}
-                    className={`min-h-[44px] ${
-                      isBillBlocked
-                        ? "bg-slate-400 cursor-not-allowed opacity-60"
-                        : "bg-amber-700 hover:bg-amber-800"
-                    } disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm rounded-xl shadow-md flex flex-col items-center justify-center gap-0.5 transition-all hover:scale-[1.01] active:scale-[0.99]`}
-                    title={lang === "hi" ? "बिना टैक्स विवरण का सरल खुदरा बिल बनाएं व प्रिंट करें" : "Save and print Simple Bill without GST"}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Printer size={15} />
-                      <span>
-                        {alteringInvoiceNo
-                          ? lang === "hi"
-                            ? "संशोधन सहेजें (सरल)"
-                            : "Save & Print Simple"
-                          : lang === "hi"
-                          ? "बिना टैक्स प्रिंट"
-                          : "Print Without GST"}
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-normal opacity-90">
-                      {lang === "hi" ? "(सरल खुदरा पर्ची)" : "(Simple Bill)"}
-                    </span>
-                  </button>
+          <div className="flex items-center gap-3 ml-auto">
+            {!isExpiryWriteoff && (
+              <div className="text-right">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                  {lang === "hi" ? "कुल राशि (Grand Total)" : "Grand Total"}
                 </div>
-
-                {/* Direct WhatsApp Send Button on Sale Screen */}
-                <button
-                  type="button"
-                  data-testid="transaction-submit-whatsapp-btn"
-                  onClick={() => handleInitiateSaveWithMode("whatsapp")}
-                  disabled={lines.length === 0 || hasOversell || isBillBlocked || Boolean(alterationLoadError) || (alteringInvoiceNo ? !alterationReason.trim() : false)}
-                  className={`w-full min-h-[38px] ${
-                    isBillBlocked
-                      ? "bg-slate-400 cursor-not-allowed opacity-60"
-                      : "bg-emerald-600 hover:bg-emerald-700"
-                  } disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-sm flex items-center justify-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer`}
-                  title={lang === "hi" ? "बिल सहेजें और सीधे WhatsApp पर PDF भेजें" : "Save bill and send PDF on WhatsApp"}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2ZM12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 14.99 3.81 13.47 3.81 11.91C3.81 7.37 7.5 3.67 12.05 3.67ZM8.53 7.33C8.37 7.33 8.1 7.39 7.87 7.64C7.65 7.89 7 8.5 7 9.73C7 10.97 7.9 12.16 8.03 12.33C8.15 12.49 9.8 15.06 12.33 16.15C14.44 17.06 14.86 16.88 15.32 16.84C15.78 16.8 16.81 16.23 17.02 15.63C17.23 15.03 17.23 14.52 17.17 14.41C17.11 14.31 16.95 14.25 16.71 14.13C16.47 14.01 15.28 13.42 15.05 13.34C14.83 13.26 14.67 13.22 14.51 13.46C14.34 13.71 13.87 14.26 13.73 14.42C13.59 14.59 13.44 14.61 13.2 14.49C12.96 14.37 11.98 14.05 10.82 13.01C9.91 12.21 9.3 11.22 9.14 10.94C8.98 10.66 9.12 10.51 9.24 10.39C9.35 10.28 9.49 10.1 9.61 9.96C9.73 9.82 9.77 9.72 9.85 9.56C9.93 9.39 9.89 9.25 9.83 9.13C9.77 9.01 9.29 7.84 9.09 7.36C8.9 6.89 8.7 6.95 8.53 7.33Z" />
-                  </svg>
-                  <span>{lang === "hi" ? "सेव करें और WhatsApp पर भेजें" : "Save & Send on WhatsApp"}</span>
-                </button>
-
-                <div className="flex items-center justify-between text-[10px] text-muted font-medium px-1">
-                  <span>
-                    {lang === "hi" ? "शॉर्टकट:" : "Shortcut:"} <span className="font-mono font-bold">Ctrl + Enter</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleInitiateSaveWithMode("none")}
-                    disabled={lines.length === 0 || hasOversell || isBillBlocked || Boolean(alterationLoadError) || (alteringInvoiceNo ? !alterationReason.trim() : false)}
-                    className="text-forest hover:underline font-bold disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {alteringInvoiceNo
-                      ? (lang === "hi" ? "सिर्फ संशोधन सहेजें (बिना प्रिंट)" : "Save Alteration Only")
-                      : (lang === "hi" ? "सिर्फ सेव करें (बिना प्रिंट)" : "Save Only")}
-                  </button>
+                <div className="text-xl sm:text-2xl font-serif font-bold text-forest num-tabular leading-none">
+                  {formatCurrency(Math.round(grandTotalRupees * 100))}
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <button
-                  type="submit"
-                  data-testid="transaction-submit-btn"
-                  disabled={
-                    lines.length === 0 ||
-                    hasOversell ||
-                    isBillBlocked ||
-                    Boolean(alterationLoadError) ||
-                    (!isSale && (!partyId || partyId === "1" || selectedParty?.name?.toLowerCase().includes("walk-in"))) ||
-                    (alteringInvoiceNo ? !alterationReason.trim() : false)
-                  }
-                  title={
-                    !isSale && (!partyId || partyId === "1")
-                      ? "पहले सप्लायर चुनो"
-                      : undefined
-                  }
-                  className={`w-full min-h-[48px] ${
-                    alteringInvoiceNo ? "bg-amber-600 hover:bg-amber-700" : "bg-blue-600 hover:bg-blue-700"
-                  } disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-base rounded-xl shadow-md flex items-center justify-center gap-2.5 transition-all hover:scale-[1.01]`}
-                >
-                  <Printer size={20} className="flex-shrink-0" />
-                  <span>
-                    {alteringInvoiceNo
-                      ? (lang === "hi" ? "खरीद बिल संशोधन सहेजें" : "Save Purchase Alteration")
-                      : (lang === "hi" ? "माल दर्ज करो और पर्ची बनाओ" : "Record Purchase & Save")}
-                  </span>
-                </button>
-                <p className="text-[10px] text-muted text-center font-medium">
-                  शॉर्टकट: <span className="font-mono font-bold">Ctrl + Enter</span> से तुरंत सुरक्षित करें
-                </p>
-
               </div>
             )}
+
+            <button
+              type="button"
+              data-testid="transaction-save-primary-btn"
+              onClick={() => handleInitiateSaveWithMode(isSale ? selectedPrintMode : "none")}
+              disabled={
+                lines.length === 0 ||
+                hasOversell ||
+                isBillBlocked ||
+                Boolean(alterationLoadError) ||
+                (isSupplierSide && (!partyId || partyId === "1" || selectedParty?.name?.toLowerCase().includes("walk-in"))) ||
+                (alteringInvoiceNo ? !alterationReason.trim() : false)
+              }
+              className={`min-h-[44px] px-4 py-2 ${
+                isBillBlocked
+                  ? "bg-slate-400 cursor-not-allowed opacity-60"
+                  : alteringInvoiceNo
+                  ? "bg-amber-700 hover:bg-amber-800"
+                  : isSale
+                  ? "bg-emerald-700 hover:bg-emerald-800"
+                  : "bg-blue-600 hover:bg-blue-700"
+              } disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm rounded-xl shadow-md flex items-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer`}
+            >
+              <Printer size={16} />
+              <span>
+                {isExpiryWriteoff
+                  ? lang === "hi"
+                    ? "राइट-ऑफ सहेजें (F10)"
+                    : "Save Write-Off (F10)"
+                  : lang === "hi"
+                  ? "भुगतान व सेव करें (F10)"
+                  : "Proceed to Payment & Save (F10)"}
+              </span>
+            </button>
           </div>
         </div>
       </form>
 
-      {/* Confirmation Modal */}
+      {/* Centered Payment & Save Modal (F10 / Ctrl+Enter) */}
       {isConfirmModalOpen &&
         createPortal(
           <div
             data-testid="transaction-confirm-modal"
             data-scroll="true"
-            className="fixed inset-0 z-[9999] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto no-print"
+            className="fixed inset-0 z-[9999] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto no-print"
           >
-            <div className="bg-surface rounded-panel p-5 w-full max-w-sm shadow-2xl border border-border space-y-3.5">
-              <div className="flex justify-between items-center pb-2 border-b border-border">
-                <h3 className="font-serif text-base font-bold text-ink">
-                  {t.salePurchase.confirmDialogTitle}
-                </h3>
+            <div className="bg-surface rounded-panel p-5 w-full max-w-lg shadow-2xl border border-border space-y-4">
+              {/* Header */}
+              <div className="flex justify-between items-center pb-2.5 border-b border-border">
+                <div className="flex items-center gap-2">
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                    isSale ? "bg-emerald-700 text-white" : (isNoteMode || isExpiryWriteoff) ? "bg-amber-700 text-white" : "bg-blue-700 text-white"
+                  }`}>
+                    <Printer size={16} />
+                  </div>
+                  <div>
+                    <h3 className="font-serif text-base font-bold text-ink leading-tight">
+                      {lang === "hi" ? "भुगतान और बिल सुरक्षित करें" : "Payment & Save Bill"}
+                    </h3>
+                    <p className="text-[11px] text-muted">
+                      {selectedParty?.name || (isSale ? (lang === "hi" ? "कैश ग्राहक (Walk-in)" : "Walk-in Cash") : "-")} • {lines.filter((l) => l.itemId).length} {lang === "hi" ? "आइटम" : "items"}
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsConfirmModalOpen(false)}
-                  className="p-1 text-muted hover:text-ink rounded"
+                  className="p-1.5 text-muted hover:text-ink hover:bg-paper rounded-lg transition-colors"
+                  title="Esc"
                 >
                   <X size={18} />
                 </button>
               </div>
 
-              <div className="space-y-1.5 text-xs text-ink/80 bg-paper p-3 rounded-xl border border-border">
-                <div className="flex justify-between">
-                  <span className="text-muted">{t.salePurchase.confirmParty}:</span>
-                  <span className="font-bold text-ink">{selectedParty?.name || "-"}</span>
+              {/* Grand Total Highlight */}
+              <div className={`rounded-xl p-3.5 text-white flex items-center justify-between shadow-sm ${
+                isSale ? "bg-forest" : (isNoteMode || isExpiryWriteoff) ? "bg-amber-800" : "bg-slate-900"
+              }`}>
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-white/75">
+                    {(isNoteMode || isExpiryWriteoff)
+                      ? (lang === "hi" ? "कुल वापसी / नुकसान राशि" : "Total Note / Write-Off Amount")
+                      : isSale
+                        ? t.salePurchase.grandTotal
+                        : (lang === "hi" ? "कुल खरीद राशि" : "Purchase Total")}
+                  </div>
+                  <div className="text-[11px] text-white/80 mt-0.5 flex items-center gap-3">
+                    <span>{lang === "hi" ? "कर-योग्य" : "Taxable"}: <b className="font-mono">{formatCurrency(Math.round(totalTaxable * 100))}</b></span>
+                    <span>GST: <b className="font-mono">{formatCurrency(Math.round(totalGst * 100))}</b></span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">{lang === "hi" ? "कुल सामान:" : "Total Items:"}</span>
-                  <span className="font-bold font-mono">{lines.length}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">{t.common.paymentMode}:</span>
-                  <span className="font-bold">{paymentMode.toUpperCase()}</span>
-                </div>
-                <div className="flex justify-between text-sm font-bold text-ink pt-1 border-t border-border">
-                  <span>{t.salePurchase.confirmTotal}:</span>
-                  <span className="text-forest font-mono">{formatCurrency(Math.round(grandTotalRupees * 100))}</span>
+                <div className="text-2xl font-mono font-bold tracking-tight">
+                  {formatCurrency(Math.round(grandTotalRupees * 100))}
                 </div>
               </div>
 
-              {isSale ? (
-                <div className="space-y-2 pt-1 border-t border-border">
-                  <div className="text-[11px] font-bold text-muted uppercase tracking-wider text-center">
-                    {lang === "hi" ? "प्रिंट का प्रकार चुनें" : "Select Print Option"}
+              {/* Payment Mode Selector (not shown for Expiry Write-Off) */}
+              {!isExpiryWriteoff && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold text-ink/70 uppercase tracking-wider">
+                      {t.common.paymentMode} <span className="text-muted font-normal">(←/→, Enter)</span>
+                    </label>
                   </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["cash", "credit", "upi_bank"] as const).map((modeKey, idx, arr) => {
+                      const isSelected = paymentMode === modeKey;
+                      const activeCls =
+                        modeKey === "cash"
+                          ? "bg-forest text-white border-forest shadow-sm ring-2 ring-forest/30"
+                          : modeKey === "credit"
+                          ? "bg-amber-600 text-white border-amber-600 shadow-sm ring-2 ring-amber-400/40"
+                          : "bg-blue-700 text-white border-blue-700 shadow-sm ring-2 ring-blue-400/40";
+                      const label =
+                        modeKey === "cash"
+                          ? t.common.cash
+                          : modeKey === "credit"
+                          ? t.common.credit
+                          : t.common.bankUpi;
+                      return (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          id={`${type}-payment-mode-${modeKey}`}
+                          autoFocus={paymentMode === modeKey}
+                          data-testid={`payment-mode-${modeKey === "upi_bank" ? "bank" : modeKey}`}
+                          onClick={() => {
+                            setPaymentMode(modeKey);
+                            if (modeKey === "credit") {
+                              setTimeout(() => document.getElementById(`${type}-credit-paid-amount`)?.focus(), 40);
+                            } else if (isSale && modeKey === "cash") {
+                              setTimeout(() => document.getElementById(`${type}-cash-received-input`)?.focus(), 40);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowRight") {
+                              e.preventDefault();
+                              const nextMode = arr[(idx + 1) % arr.length];
+                              setPaymentMode(nextMode);
+                              document.getElementById(`${type}-payment-mode-${nextMode}`)?.focus();
+                            } else if (e.key === "ArrowLeft") {
+                              e.preventDefault();
+                              const prevMode = arr[(idx - 1 + arr.length) % arr.length];
+                              setPaymentMode(prevMode);
+                              document.getElementById(`${type}-payment-mode-${prevMode}`)?.focus();
+                            } else if (e.key === "Backspace") {
+                              e.preventDefault();
+                              setIsConfirmModalOpen(false);
+                              setTimeout(() => document.getElementById(`${type}-row-item-${Math.max(0, lines.length - 1)}`)?.focus(), 30);
+                            } else if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (modeKey === "credit") {
+                                setTimeout(() => {
+                                  const el = document.getElementById(`${type}-credit-paid-amount`) as HTMLInputElement | null;
+                                  el?.focus();
+                                  el?.select();
+                                }, 30);
+                                return;
+                              }
+                              handleFinalConfirmSave(isSale ? selectedPrintMode : "none");
+                            }
+                          }}
+                          className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            isSelected ? activeCls : "bg-paper text-ink/80 border-border hover:bg-surface"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Cash Received -> Change Calculator (Sale + Cash) */}
+                  {isSale && paymentMode === "cash" && (() => {
+                    const cashReceivedNum = parseFloat(cashReceivedRupees || "0") || 0;
+                    const cashChangeDue = Math.max(0, cashReceivedNum - grandTotalRupees);
+                    return (
+                      <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2.5 grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[10px] font-bold text-emerald-900 uppercase block mb-1">
+                            {lang === "hi" ? "नकद मिला (₹)" : "Cash Received (₹)"}
+                          </label>
+                          <input
+                            id={`${type}-cash-received-input`}
+                            data-testid="cash-received-input"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder={grandTotalRupees > 0 ? grandTotalRupees.toFixed(0) : "0"}
+                            className="input-base no-spinner h-9 text-sm font-mono font-bold bg-white"
+                            value={cashReceivedRupees}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onWheel={(e) => e.currentTarget.blur()}
+                            onChange={(e) => setCashReceivedRupees(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleFinalConfirmSave(selectedPrintMode);
+                              }
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-emerald-900 uppercase block mb-1">
+                            {lang === "hi" ? "वापस करें (Change ₹)" : "Change / Return (₹)"}
+                          </label>
+                          <div
+                            data-testid="cash-change-display"
+                            className={`h-9 px-3 rounded-lg border flex items-center text-sm font-mono font-bold ${
+                              cashReceivedNum > 0 && cashChangeDue > 0
+                                ? "bg-white border-emerald-400 text-emerald-800"
+                                : cashReceivedNum > 0 && cashReceivedNum < grandTotalRupees
+                                  ? "bg-amber-50 border-amber-300 text-amber-800"
+                                  : "bg-white/70 border-border text-muted"
+                            }`}
+                          >
+                            {cashReceivedNum > 0
+                              ? cashReceivedNum >= grandTotalRupees
+                                ? formatCurrency(Math.round(cashChangeDue * 100))
+                                : `Short ${formatCurrency(Math.round((grandTotalRupees - cashReceivedNum) * 100))}`
+                              : "₹0.00"}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Credit Paid Amount -> Balance Due */}
+                  {paymentMode === "credit" && (
+                    <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5 grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-amber-900 uppercase block mb-1">
+                          {isSale
+                            ? (lang === "hi" ? "प्राप्त रकम (₹)" : "Received Amount (₹)")
+                            : (lang === "hi" ? "चुकाई रकम (₹)" : "Paid Amount (₹)")}
+                        </label>
+                        <input
+                          id={`${type}-credit-paid-amount`}
+                          data-testid="credit-paid-amount"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={grandTotalRupees}
+                          placeholder="0.00"
+                          className="input-base no-spinner h-9 text-sm font-mono font-bold bg-white"
+                          value={paidAmountRupees}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => setPaidAmountRupees(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (isSale) {
+                                document.getElementById(`${type}-print-mode-${selectedPrintMode}`)?.focus();
+                              } else {
+                                handleFinalConfirmSave("none");
+                              }
+                            } else if (e.key === "Backspace" && !paidAmountRupees) {
+                              e.preventDefault();
+                              document.getElementById(`${type}-payment-mode-credit`)?.focus();
+                            }
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-amber-900 uppercase block mb-1">
+                          {lang === "hi" ? "बाकी उधारी (₹)" : "Balance Due (₹)"}
+                        </label>
+                        <div className="h-9 px-3 rounded-lg border border-amber-200 bg-white/80 flex items-center text-sm font-mono font-bold text-rose-700">
+                          {formatCurrency(Math.max(0, Math.round((grandTotalRupees - (parseFloat(paidAmountRupees || "0") || 0)) * 100)))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Alteration Reason if editing an existing bill */}
+              {alteringInvoiceNo && (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block">
+                    {lang === "hi" ? "बदलाव का कारण" : "Alteration Reason"}
+                  </label>
+                  <input
+                    id="transaction-alter-reason"
+                    data-testid="alteration-reason-input"
+                    type="text"
+                    className="input-base h-9 text-xs bg-amber-50/40"
+                    placeholder={lang === "hi" ? "जैसे: रेट या मात्रा बदली" : "e.g., Rate or qty corrected"}
+                    value={alterationReason}
+                    onChange={(e) => setAlterationReason(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              {isSale ? (
+                <div className="space-y-2.5 pt-2 border-t border-border">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
+                      {lang === "hi" ? "प्रिंट विकल्प चुनें (←/→)" : "Print Mode (←/→ or 1/2/3)"}
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 bg-paper p-0.5 rounded-lg border border-border">
+                      {(
+                        [
+                          { id: "with_tax", label: lang === "hi" ? "GST बिल" : "With GST" },
+                          { id: "without_tax", label: lang === "hi" ? "सादा" : "Simple" },
+                          { id: "none", label: lang === "hi" ? "सिर्फ सेव" : "Save Only" },
+                        ] as const
+                      ).map((pm, idx, arr) => (
+                        <button
+                          key={pm.id}
+                          id={`${type}-print-mode-${pm.id}`}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPrintMode(pm.id);
+                            setPendingTaxMode(pm.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowRight") {
+                              e.preventDefault();
+                              const next = arr[(idx + 1) % arr.length].id;
+                              setSelectedPrintMode(next);
+                              setPendingTaxMode(next);
+                              document.getElementById(`${type}-print-mode-${next}`)?.focus();
+                            } else if (e.key === "ArrowLeft") {
+                              e.preventDefault();
+                              const prev = arr[(idx - 1 + arr.length) % arr.length].id;
+                              setSelectedPrintMode(prev);
+                              setPendingTaxMode(prev);
+                              document.getElementById(`${type}-print-mode-${prev}`)?.focus();
+                            } else if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleFinalConfirmSave(pm.id);
+                            }
+                          }}
+                          className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                            selectedPrintMode === pm.id
+                              ? "bg-forest text-white shadow-xs"
+                              : "text-ink/75 hover:bg-surface"
+                          }`}
+                        >
+                          {pm.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      autoFocus={pendingTaxMode === "with_tax"}
                       data-testid="confirm-save-with-tax"
+                      disabled={isSaving}
                       onClick={() => handleFinalConfirmSave("with_tax")}
-                      className={`p-2.5 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-sm transition-all hover:scale-[1.02] ${
-                        pendingTaxMode === "with_tax"
+                      className={`p-2.5 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-0.5 shadow-sm transition-all cursor-pointer ${
+                        selectedPrintMode === "with_tax"
                           ? "bg-emerald-700 text-white ring-2 ring-emerald-400"
-                          : "bg-emerald-800 text-white"
+                          : "bg-emerald-800 hover:bg-emerald-700 text-white"
                       }`}
                     >
                       <div className="flex items-center gap-1.5">
                         <Printer size={15} />
                         <span>{lang === "hi" ? "टैक्स सहित प्रिंट" : "Print With GST"}</span>
                       </div>
-                      <span className="text-[10px] font-normal opacity-90">(GST Tax Invoice)</span>
+                      <span className="text-[10px] font-normal opacity-90">[1] GST Tax Invoice</span>
                     </button>
                     <button
                       type="button"
                       data-testid="confirm-save-without-tax"
+                      disabled={isSaving}
                       onClick={() => handleFinalConfirmSave("without_tax")}
-                      className={`p-2.5 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-sm transition-all hover:scale-[1.02] ${
-                        pendingTaxMode === "without_tax"
+                      className={`p-2.5 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-0.5 shadow-sm transition-all cursor-pointer ${
+                        selectedPrintMode === "without_tax"
                           ? "bg-amber-700 text-white ring-2 ring-amber-400"
-                          : "bg-amber-800 text-white"
+                          : "bg-amber-800 hover:bg-amber-700 text-white"
                       }`}
                     >
                       <div className="flex items-center gap-1.5">
                         <Printer size={15} />
-                        <span>{lang === "hi" ? "बिना टैक्स प्रिंट" : "Print Without GST"}</span>
+                        <span>{lang === "hi" ? "बिना टैक्स प्रिंट" : "Simple Bill"}</span>
                       </div>
-                      <span className="text-[10px] font-normal opacity-90">
-                        {lang === "hi" ? "(सरल खुदरा पर्ची)" : "(Simple Bill)"}
-                      </span>
+                      <span className="text-[10px] font-normal opacity-90">[2] {lang === "hi" ? "सरल पर्ची" : "Retail Receipt"}</span>
                     </button>
                   </div>
+
                   <button
                     type="button"
                     data-testid="confirm-save-whatsapp"
+                    disabled={isSaving}
                     onClick={() => handleFinalConfirmSave("whatsapp")}
-                    className={`w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all hover:scale-[1.01] cursor-pointer ${
+                    className={`w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer ${
                       pendingTaxMode === "whatsapp"
                         ? "bg-emerald-600 text-white ring-2 ring-emerald-400"
                         : "bg-emerald-600/90 hover:bg-emerald-600 text-white"
@@ -2839,41 +3002,49 @@ export function TransactionView({
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2ZM12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 14.99 3.81 13.47 3.81 11.91C3.81 7.37 7.5 3.67 12.05 3.67ZM8.53 7.33C8.37 7.33 8.1 7.39 7.87 7.64C7.65 7.89 7 8.5 7 9.73C7 10.97 7.9 12.16 8.03 12.33C8.15 12.49 9.8 15.06 12.33 16.15C14.44 17.06 14.86 16.88 15.32 16.84C15.78 16.8 16.81 16.23 17.02 15.63C17.23 15.03 17.23 14.52 17.17 14.41C17.11 14.31 16.95 14.25 16.71 14.13C16.47 14.01 15.28 13.42 15.05 13.34C14.83 13.26 14.67 13.22 14.51 13.46C14.34 13.71 13.87 14.26 13.73 14.42C13.59 14.59 13.44 14.61 13.2 14.49C12.96 14.37 11.98 14.05 10.82 13.01C9.91 12.21 9.3 11.22 9.14 10.94C8.98 10.66 9.12 10.51 9.24 10.39C9.35 10.28 9.49 10.1 9.61 9.96C9.73 9.82 9.77 9.72 9.85 9.56C9.93 9.39 9.89 9.25 9.83 9.13C9.77 9.01 9.29 7.84 9.09 7.36C8.9 6.89 8.7 6.95 8.53 7.33Z" />
                     </svg>
-                    <span>{lang === "hi" ? "सेव करें और WhatsApp पर भेजें" : "Save & Send on WhatsApp"}</span>
+                    <span>[3] {lang === "hi" ? "सेव करें और WhatsApp पर भेजें" : "Save & Send on WhatsApp"}</span>
                   </button>
-                  <div className="flex items-center justify-between pt-1 border-t border-border/60">
+
+                  <div className="flex items-center justify-between pt-1.5 border-t border-border/60">
                     <button
                       type="button"
                       onClick={() => setIsConfirmModalOpen(false)}
                       className="btn-secondary py-1.5 px-3 text-xs font-bold"
                     >
-                      {t.common.cancel}
+                      {t.common.cancel} (Esc)
                     </button>
                     <button
                       type="button"
                       data-testid="confirm-save-only"
+                      disabled={isSaving}
                       onClick={() => handleFinalConfirmSave("none")}
-                      className="text-xs text-forest hover:underline font-bold px-2 py-1"
+                      className={`text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer ${
+                        selectedPrintMode === "none"
+                          ? "bg-slate-800 text-white"
+                          : "text-forest hover:underline"
+                      }`}
                     >
-                      {lang === "hi" ? "सिर्फ सुरक्षित करें (बिना प्रिंट)" : "Save Only"}
+                      {lang === "hi" ? "सिर्फ सुरक्षित करें (बिना प्रिंट)" : "Save Only (No Print)"}
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="flex gap-2 pt-1">
+                <div className="flex gap-2 pt-2 border-t border-border">
                   <button
                     type="button"
                     onClick={() => setIsConfirmModalOpen(false)}
                     className="btn-secondary flex-1 py-2 text-xs font-bold"
                   >
-                    {t.common.cancel}
+                    {t.common.cancel} (Esc)
                   </button>
                   <button
                     type="button"
+                    data-testid="confirm-save-only"
+                    disabled={isSaving}
                     onClick={() => handleFinalConfirmSave("none")}
                     className="btn-primary flex-1 py-2 text-xs font-bold"
                   >
-                    {t.common.save}
+                    {isSaving ? t.common.loading : `${t.common.save} (Enter)`}
                   </button>
                 </div>
               )}
@@ -2886,14 +3057,17 @@ export function TransactionView({
       <AddPartyModal
         isOpen={isPartyModalOpen}
         defaultType={pType}
+        initialName={partyModalInitialName}
         onClose={() => {
           setIsPartyModalOpen(false);
+          setPartyModalInitialName("");
           setTimeout(() => document.getElementById(`${type}-party-trigger`)?.focus(), 60);
         }}
         onSuccess={(newPartyId: number) => {
           loadAllData();
           setPartyId(newPartyId.toString());
           setIsPartyModalOpen(false);
+          setPartyModalInitialName("");
           setTimeout(() => {
             if (isSale) {
               document.getElementById(`${type}-row-item-0`)?.focus();

@@ -228,7 +228,9 @@ fn main() {
             commands::save_debit_note_cmd,
             commands::save_expiry_writeoff_cmd,
             commands::get_daybook_pos_vouchers_cmd,
-            commands::get_expiry_writeoff_report_cmd
+            commands::get_expiry_writeoff_report_cmd,
+            commands::get_returnable_invoices_cmd,
+            commands::get_invoice_for_return_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
