@@ -17,7 +17,6 @@ import { Translations, Language } from "../i18n";
 import { formatCurrency } from "../utils/formatters";
 import { localTodayIso } from "../utils/dateUtils";
 import {
-  BahiLogoMark,
   DuotoneReceipt,
   DuotoneTruck,
   DuotoneWarehouse,
@@ -30,8 +29,10 @@ import {
   Users,
   Database,
 } from "../components/icons";
+import qubiIcon from "../assets/qubistock_icon.png";
 import { Pagination } from "../components/Pagination";
 import { AddPartyModal } from "../components/AddPartyModal";
+import { WhatsAppLedgerModal } from "../components/WhatsAppLedgerModal";
 
 interface DashboardViewProps {
   settings: AppSettings;
@@ -78,6 +79,13 @@ export function DashboardView({
   const [pageSize, setPageSize] = useState(5);
   const [listSearch, setListSearch] = useState("");
   const [isAddPartyOpen, setIsAddPartyOpen] = useState(false);
+  const [ledgerRemindParty, setLedgerRemindParty] = useState<{
+    partyId: number;
+    partyName: string;
+    partyPhone?: string | null;
+    balancePaise: number;
+    overdueDays?: number;
+  } | null>(null);
 
   const isBillBlocked =
     !settings.shopName?.trim() || (settings.isGstRegistered && !settings.gstin?.trim());
@@ -232,7 +240,7 @@ export function DashboardView({
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-2.5 sm:p-3 px-4 flex items-center justify-between gap-3 flex-shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="p-1 rounded-xl bg-slate-50 border border-slate-100 flex-shrink-0">
-            <BahiLogoMark size={32} className="flex-shrink-0" />
+            <img src={qubiIcon} alt="QubiStock" className="w-8 h-8 object-contain flex-shrink-0" />
           </div>
           <div className="min-w-0">
             <h1 className="font-serif text-lg sm:text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2 truncate">
@@ -776,6 +784,7 @@ export function DashboardView({
                   <th className="py-2 px-3">{lang === "hi" ? "गांव / फोन" : "Village/Phone"}</th>
                   <th className="py-2 px-3.5 text-right">{lang === "hi" ? "बाकी रकम" : "Balance"}</th>
                   <th className="py-2 px-3 text-center">{lang === "hi" ? "स्थिति" : "Status"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "कार्रवाई" : "Actions"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -806,11 +815,40 @@ export function DashboardView({
                             : `${row.oldest_debt_days} ${lang === "hi" ? "दिन" : "days"}`}
                         </span>
                       </td>
+                      <td className="py-2 px-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`dashboard-collect-btn-${row.party_id}`}
+                            onClick={() => onOpenPayment?.(row.party_id, "receipt")}
+                            className="px-2 py-0.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[10px] font-bold cursor-pointer"
+                          >
+                            {lang === "hi" ? "वसूली" : "Collect"}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`dashboard-remind-btn-${row.party_id}`}
+                            onClick={() =>
+                              setLedgerRemindParty({
+                                partyId: row.party_id,
+                                partyName: row.name,
+                                partyPhone: row.phone,
+                                balancePaise: row.receivable_paise,
+                                overdueDays: row.oldest_debt_days,
+                              })
+                            }
+                            className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold cursor-pointer"
+                            title={lang === "hi" ? "WhatsApp पर उधारी व खाता PDF भेजें" : "Send WhatsApp Reminder & Ledger PDF"}
+                          >
+                            {lang === "hi" ? "📲 याद दिलाएं" : "📲 Remind"}
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={4} className="py-5 text-center text-slate-400">
+                    <td colSpan={5} className="py-5 text-center text-slate-400">
                       {lang === "hi" ? "कोई उधारी बाकी नहीं है" : "No pending receivables"}
                     </td>
                   </tr>
@@ -958,6 +996,21 @@ export function DashboardView({
         }}
         defaultType="both"
         t={t}
+      />
+
+      <WhatsAppLedgerModal
+        isOpen={Boolean(ledgerRemindParty)}
+        onClose={() => setLedgerRemindParty(null)}
+        partyId={ledgerRemindParty?.partyId ?? null}
+        partyName={ledgerRemindParty?.partyName || ""}
+        partyPhone={ledgerRemindParty?.partyPhone}
+        balancePaise={ledgerRemindParty?.balancePaise || 0}
+        overdueDays={ledgerRemindParty?.overdueDays}
+        shopName={settings.shopName}
+        shopPhone={settings.phone}
+        shopAddress={settings.address}
+        upiId={settings.upiId}
+        lang={lang}
       />
     </div>
   );

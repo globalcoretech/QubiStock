@@ -16,6 +16,7 @@ import {
   Edit,
 } from "./icons";
 import { EmptyTableMessage } from "./FeedbackBanner";
+import { WhatsAppLedgerModal } from "./WhatsAppLedgerModal";
 
 interface StatementModalProps {
   partyId: number | null;
@@ -24,6 +25,9 @@ interface StatementModalProps {
   t: Translations;
   lang: Language;
   shopName: string;
+  shopPhone?: string;
+  shopAddress?: string;
+  upiId?: string | null;
   onRefresh?: () => void;
   booksLockedUntil?: string | null;
   currentUser?: SessionUser | null;
@@ -36,6 +40,9 @@ export function StatementModal({
   t,
   lang,
   shopName,
+  shopPhone,
+  shopAddress,
+  upiId,
   onRefresh,
   booksLockedUntil,
   currentUser,
@@ -60,6 +67,7 @@ export function StatementModal({
   const [cancelReason, setCancelReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{ message: string; isError: boolean } | null>(null);
+  const [isLedgerShareOpen, setIsLedgerShareOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen && partyId) {
@@ -298,6 +306,18 @@ export function StatementModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {statement && statement.closing_balance > 0 && (
+              <button
+                type="button"
+                data-testid="statement-remind-btn"
+                onClick={() => setIsLedgerShareOpen(true)}
+                className="px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors flex items-center gap-1.5 no-print cursor-pointer"
+                title={lang === "hi" ? "WhatsApp पर उधारी व खाता PDF भेजें" : "Send WhatsApp Udhaar Reminder & Ledger PDF"}
+              >
+                <span>📲</span>
+                <span>{lang === "hi" ? "WhatsApp + PDF भेजें" : "Remind + PDF"}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => window.print()}
@@ -856,6 +876,20 @@ export function StatementModal({
           </div>
         </div>
       )}
+      <WhatsAppLedgerModal
+        isOpen={isLedgerShareOpen}
+        onClose={() => setIsLedgerShareOpen(false)}
+        partyId={statement?.party_id ?? partyId}
+        partyName={statement?.party_name || ""}
+        partyPhone={statement?.phone}
+        balancePaise={statement?.closing_balance || 0}
+        shopName={shopName}
+        shopPhone={shopPhone}
+        shopAddress={shopAddress}
+        upiId={upiId}
+        lang={lang}
+        initialStatement={statement}
+      />
     </div>
   );
 }

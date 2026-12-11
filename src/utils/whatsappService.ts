@@ -206,6 +206,126 @@ export async function copyFileToClipboard(path: string): Promise<boolean> {
 }
 
 /**
+ * Returns true if the phone normalizes to a valid 12-digit Indian WhatsApp number (91XXXXXXXXXX).
+ */
+export function isValidIndianWhatsAppPhone(phone?: string | null): boolean {
+  const cleaned = cleanPhoneNumber(phone);
+  return /^91[6-9]\d{9}$/.test(cleaned) || /^91\d{10}$/.test(cleaned);
+}
+
+/**
+ * Generates a polite payment (Udhaar) reminder message in Hindi or English.
+ */
+export function generateUdhaarReminderMessage(params: {
+  partyName: string;
+  balancePaise: number;
+  overdueDays?: number;
+  oldestDueDate?: string | null;
+  shopName?: string;
+  upiId?: string | null;
+  lang?: "hi" | "en";
+}): string {
+  const {
+    partyName,
+    balancePaise,
+    overdueDays,
+    oldestDueDate,
+    shopName = "कृषि केंद्र",
+    upiId,
+    lang = "hi",
+  } = params;
+
+  const formattedBalance = (Math.max(0, balancePaise) / 100).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const cleanUpi = upiId?.trim();
+
+  if (lang === "en") {
+    const lines = [
+      `Namaste ${partyName} Ji 🙏`,
+      ``,
+      `Gentle payment reminder from *${shopName}*.`,
+      `💰 Pending Balance: *₹${formattedBalance}*`,
+    ];
+    if (overdueDays && overdueDays > 0) {
+      lines.push(`⏳ Overdue Since: ${overdueDays} days`);
+    } else if (oldestDueDate) {
+      lines.push(`📅 Due Date: ${oldestDueDate}`);
+    }
+    if (cleanUpi) {
+      lines.push(`📲 UPI ID: *${cleanUpi}*`);
+    }
+    lines.push(``, `Kindly arrange payment at your earliest convenience. Thank you! 🌾`);
+    return lines.join("\n");
+  }
+
+  const lines = [
+    `नमस्ते ${partyName} जी 🙏`,
+    ``,
+    `*${shopName}* से आपके उधार खाते का विनम्र स्मरण।`,
+    `💰 बकाया राशि: *₹${formattedBalance}*`,
+  ];
+  if (overdueDays && overdueDays > 0) {
+    lines.push(`⏳ बकाया अवधि: ${overdueDays} दिन`);
+  } else if (oldestDueDate) {
+    lines.push(`📅 देय दिनांक: ${oldestDueDate}`);
+  }
+  if (cleanUpi) {
+    lines.push(`📲 UPI ID: *${cleanUpi}*`);
+  }
+  lines.push(``, `कृपया सुविधानुसार शीघ्र भुगतान करें। धन्यवाद! 🌾`);
+  return lines.join("\n");
+}
+
+/**
+ * Copies text to clipboard as a fallback when launching WhatsApp or sharing.
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (err) {
+    console.warn("Clipboard copy failed:", err);
+  }
+  return false;
+}
+
+/**
+ * Validates Indian mobile number, builds Udhaar reminder message, and opens wa.me via open_external_url_cmd.
+ */
+export async function sendWhatsAppUdhaarReminder(params: {
+  phone?: string | null;
+  partyName: string;
+  balancePaise: number;
+  overdueDays?: number;
+  oldestDueDate?: string | null;
+  shopName?: string;
+  upiId?: string | null;
+  lang?: "hi" | "en";
+}): Promise<{ ok: boolean; error?: string; message: string; url?: string }> {
+  const message = generateUdhaarReminderMessage(params);
+  const lang = params.lang || "hi";
+
+  if (!isValidIndianWhatsAppPhone(params.phone)) {
+    return {
+      ok: false,
+      message,
+      error:
+        lang === "hi"
+          ? `${params.partyName} का मान्य 10-अंकों का मोबाइल नंबर नहीं मिला। कृपया पहले पार्टी में फोन नंबर जोड़ें।`
+          : `No valid 10-digit mobile number found for ${params.partyName}. Please add their phone number first.`,
+    };
+  }
+
+  const url = buildWhatsAppUrl(params.phone!, message);
+  await openWhatsAppChat(params.phone!, message);
+  return { ok: true, message, url };
+}
+
+/**
  * Opens WhatsApp chat via external URL launcher
  */
 export async function openWhatsAppChat(phone: string, message: string): Promise<void> {

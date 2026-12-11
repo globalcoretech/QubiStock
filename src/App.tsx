@@ -983,6 +983,9 @@ export default function App() {
                     t={t}
                     lang={lang}
                     shopName={settings.shopName}
+                    shopPhone={settings.phone}
+                    shopAddress={settings.address}
+                    upiId={settings.upiId}
                     onOpenPayment={(partyId, type) => {
                       setPaymentInitialPartyId(partyId || null);
                       setPaymentInitialType(type || "receipt");

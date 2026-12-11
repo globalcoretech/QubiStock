@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { View, AppSettings, SessionUser } from "../types";
 import { Language, Translations } from "../i18n";
 import {
-  BahiLogoMark,
   DuotoneHouse,
   DuotoneReceipt,
   DuotoneTruck,
@@ -27,6 +26,8 @@ import {
   PanelLeftOpen,
 } from "./icons";
 import { useAppVersion } from "../utils/appVersion";
+import qubiLogo from "../assets/qubistock_logo.png";
+import qubiIcon from "../assets/qubistock_icon.png";
 
 interface SidebarProps {
   currentView: View;
@@ -283,9 +284,13 @@ export function Sidebar({
               type="button"
               onClick={() => onNavigate("Dashboard")}
               className="focus:outline-none cursor-pointer flex items-center justify-center"
-              title={settings.shopName || (lang === "hi" ? "डिजिटल बही-खाता" : "Digital Bahi-Khata")}
+              title={settings.shopName || "QubiStock"}
             >
-              <BahiLogoMark size={30} className="flex-shrink-0 shadow-xs" />
+              <img
+                src={qubiIcon}
+                alt="QubiStock"
+                className="w-8 h-8 rounded-lg bg-white/95 p-0.5 object-contain flex-shrink-0 shadow-xs"
+              />
             </button>
           </>
         ) : (
@@ -293,15 +298,21 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => onNavigate("Dashboard")}
-              className="flex items-center gap-2.5 text-left focus:outline-none min-w-0 flex-1 cursor-pointer"
-              title={settings.shopName}
+              className="flex flex-col items-start text-left focus:outline-none min-w-0 flex-1 cursor-pointer"
+              title={settings.shopName || "QubiStock"}
             >
-              <BahiLogoMark size={34} className="flex-shrink-0 shadow-xs" />
-              <div className="min-w-0 flex-1">
-                <h1 className="font-serif text-[15px] font-bold text-surface leading-snug truncate tracking-tight">
+              <div className="bg-white/95 px-2 py-1 rounded-lg shadow-xs inline-flex items-center max-w-full">
+                <img
+                  src={qubiLogo}
+                  alt="QubiStock"
+                  className="h-5 w-auto object-contain"
+                />
+              </div>
+              <div className="min-w-0 w-full mt-1.5">
+                <h1 className="font-serif text-[13px] font-bold text-surface leading-tight truncate tracking-tight">
                   {settings.shopName}
                 </h1>
-                <p className="text-[11px] text-surface/65 font-medium truncate num-tabular">
+                <p className="text-[10px] text-surface/65 font-medium truncate num-tabular">
                   {settings.gstin || (lang === "hi" ? "डिजिटल बही-खाता" : "Digital Bahi-Khata")}
                 </p>
               </div>
@@ -672,12 +683,12 @@ export function Sidebar({
 
         {/* Language Toggle Pill - "हिं | EN" */}
         {isCollapsed ? (
-          <div className="flex flex-col items-center justify-center p-0.5 bg-forest-dark/90 border border-forest-2/80 rounded-lg text-[10px] w-10 mx-auto">
+          <div className="grid grid-cols-2 items-center gap-0.5 p-0.5 bg-forest-dark/90 border border-forest-2/80 rounded-xl text-[10px] w-12 mx-auto shadow-2xs">
             <button
               type="button"
               data-testid="lang-hi"
               onClick={() => onSelectLanguage("hi")}
-              className={`w-full text-center py-0.5 rounded font-bold transition-all cursor-pointer ${
+              className={`w-full text-center py-1 leading-none rounded-lg font-bold transition-all cursor-pointer ${
                 lang === "hi" ? "bg-marigold text-ink shadow-xs" : "text-surface/65 hover:text-surface"
               }`}
               title="हिंदी"
@@ -688,7 +699,7 @@ export function Sidebar({
               type="button"
               data-testid="lang-en"
               onClick={() => onSelectLanguage("en")}
-              className={`w-full text-center py-0.5 rounded font-bold transition-all cursor-pointer ${
+              className={`w-full text-center py-1 leading-none rounded-lg font-bold transition-all cursor-pointer ${
                 lang === "en" ? "bg-marigold text-ink shadow-xs" : "text-surface/65 hover:text-surface"
               }`}
               title="English"

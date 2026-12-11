@@ -5,6 +5,7 @@ import { Translations, Language } from "../i18n";
 import { Search, X, ArrowDownLeft, ArrowUpRight, BookOpen, Wallet } from "../components/icons";
 import { EmptyTableMessage } from "../components/FeedbackBanner";
 import { StatementModal } from "../components/StatementModal";
+import { WhatsAppLedgerModal } from "../components/WhatsAppLedgerModal";
 import { Pagination } from "../components/Pagination";
 import { formatCurrency } from "../utils/formatters";
 
@@ -15,6 +16,9 @@ interface LenDenViewProps {
   t: Translations;
   lang: Language;
   shopName?: string;
+  shopPhone?: string;
+  shopAddress?: string;
+  upiId?: string | null;
   onOpenPayment?: (partyId?: number, type?: "receipt" | "payment") => void;
   currentUser?: SessionUser | null;
 }
@@ -28,6 +32,9 @@ export function LenDenView({
   t,
   lang,
   shopName = "श्री राम कृषि केंद्र",
+  shopPhone,
+  shopAddress,
+  upiId,
   onOpenPayment,
   currentUser,
 }: LenDenViewProps) {
@@ -36,6 +43,12 @@ export function LenDenView({
   const [activeFilter, setActiveFilter] = useState<BalanceFilter>("all");
   const [selectedPartyId, setSelectedPartyId] = useState<number | null>(null);
   const [isStatementOpen, setIsStatementOpen] = useState(false);
+  const [ledgerRemindParty, setLedgerRemindParty] = useState<{
+    partyId: number;
+    partyName: string;
+    partyPhone?: string | null;
+    balancePaise: number;
+  } | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 6;
 
@@ -329,6 +342,26 @@ export function LenDenView({
                               </span>
                             </button>
                           )}
+
+                          {b.net_balance > 0 && (
+                            <button
+                              type="button"
+                              data-testid={`lenden-remind-btn-${b.party_id}`}
+                              onClick={() =>
+                                setLedgerRemindParty({
+                                  partyId: b.party_id,
+                                  partyName: b.party_name,
+                                  partyPhone: b.phone,
+                                  balancePaise: b.net_balance,
+                                })
+                              }
+                              className="px-2 py-1 text-xs rounded-md font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 transition-colors flex items-center gap-1 cursor-pointer"
+                              title={lang === "hi" ? "WhatsApp पर उधारी व खाता PDF भेजें" : "Send WhatsApp Udhaar Reminder & Ledger PDF"}
+                            >
+                              <span>📲</span>
+                              <span className="hidden sm:inline">{lang === "hi" ? "याद दिलाएं" : "Remind"}</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -361,11 +394,28 @@ export function LenDenView({
         t={t}
         lang={lang}
         shopName={shopName}
+        shopPhone={shopPhone}
+        shopAddress={shopAddress}
+        upiId={upiId}
         onRefresh={() => {
           loadBalances();
           if (onRefresh) onRefresh();
         }}
         booksLockedUntil={booksLockedUntil}
+      />
+
+      <WhatsAppLedgerModal
+        isOpen={Boolean(ledgerRemindParty)}
+        onClose={() => setLedgerRemindParty(null)}
+        partyId={ledgerRemindParty?.partyId ?? null}
+        partyName={ledgerRemindParty?.partyName || ""}
+        partyPhone={ledgerRemindParty?.partyPhone}
+        balancePaise={ledgerRemindParty?.balancePaise || 0}
+        shopName={shopName}
+        shopPhone={shopPhone}
+        shopAddress={shopAddress}
+        upiId={upiId}
+        lang={lang}
       />
     </div>
   );
