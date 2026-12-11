@@ -306,6 +306,8 @@ pub struct Item {
     #[serde(default = "default_item_active")]
     pub is_active: Option<i64>,
     pub category: Option<String>,
+    #[serde(default)]
+    pub min_stock_level: Option<i64>,
 }
 
 fn default_item_active() -> Option<i64> {
@@ -314,9 +316,9 @@ fn default_item_active() -> Option<i64> {
 
 pub fn get_items_filtered_inner(conn: &Connection, include_inactive: bool) -> Result<Vec<Item>, String> {
     let sql = if include_inactive {
-        "SELECT id, name, base_unit, hsn, gst_rate, COALESCE(gst_status, CASE WHEN gst_rate > 0 THEN 'taxable' WHEN gst_rate = 0 THEN 'nil_rated' ELSE 'not_set' END), COALESCE(is_active, 1), category FROM items ORDER BY name ASC"
+        "SELECT id, name, base_unit, hsn, gst_rate, COALESCE(gst_status, CASE WHEN gst_rate > 0 THEN 'taxable' WHEN gst_rate = 0 THEN 'nil_rated' ELSE 'not_set' END), COALESCE(is_active, 1), category, COALESCE(min_stock_level, 0) FROM items ORDER BY name ASC"
     } else {
-        "SELECT id, name, base_unit, hsn, gst_rate, COALESCE(gst_status, CASE WHEN gst_rate > 0 THEN 'taxable' WHEN gst_rate = 0 THEN 'nil_rated' ELSE 'not_set' END), COALESCE(is_active, 1), category FROM items WHERE COALESCE(is_active, 1) = 1 ORDER BY name ASC"
+        "SELECT id, name, base_unit, hsn, gst_rate, COALESCE(gst_status, CASE WHEN gst_rate > 0 THEN 'taxable' WHEN gst_rate = 0 THEN 'nil_rated' ELSE 'not_set' END), COALESCE(is_active, 1), category, COALESCE(min_stock_level, 0) FROM items WHERE COALESCE(is_active, 1) = 1 ORDER BY name ASC"
     };
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |row| {
@@ -329,6 +331,7 @@ pub fn get_items_filtered_inner(conn: &Connection, include_inactive: bool) -> Re
             gst_status: row.get(5)?,
             is_active: row.get(6)?,
             category: row.get(7)?,
+            min_stock_level: row.get(8)?,
         })
     }).map_err(|e| e.to_string())?;
     let mut items = Vec::new();
@@ -348,6 +351,31 @@ pub fn get_items_cmd(app: AppHandle, include_inactive: Option<bool>) -> Result<V
     get_items_filtered_inner(&conn, include_inactive.unwrap_or(true))
 }
 
+pub fn add_item_with_min_stock_inner(
+    conn: &Connection,
+    name: String,
+    category: Option<String>,
+    hsn: Option<String>,
+    gst_rate: Option<i64>,
+    base_unit: String,
+    gst_status: Option<String>,
+    min_stock_level: Option<i64>,
+) -> Result<i64, String> {
+    let effective_status = gst_status.unwrap_or_else(|| {
+        match gst_rate {
+            Some(r) if r > 0 => "taxable".to_string(),
+            Some(r) if r == 0 => "nil_rated".to_string(),
+            _ => "not_set".to_string(),
+        }
+    });
+    let min_stock_val = min_stock_level.unwrap_or(0).max(0);
+    conn.execute(
+        "INSERT INTO items (name, category, hsn, gst_rate, base_unit, gst_status, is_active, min_stock_level) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)",
+        rusqlite::params![name, category, hsn, gst_rate, base_unit, effective_status, min_stock_val]
+    ).map_err(|e| e.to_string())?;
+    Ok(conn.last_insert_rowid())
+}
+
 pub fn add_item_inner(
     conn: &Connection,
     name: String,
@@ -357,18 +385,7 @@ pub fn add_item_inner(
     base_unit: String,
     gst_status: Option<String>,
 ) -> Result<i64, String> {
-    let effective_status = gst_status.unwrap_or_else(|| {
-        match gst_rate {
-            Some(r) if r > 0 => "taxable".to_string(),
-            Some(r) if r == 0 => "nil_rated".to_string(),
-            _ => "not_set".to_string(),
-        }
-    });
-    conn.execute(
-        "INSERT INTO items (name, category, hsn, gst_rate, base_unit, gst_status, is_active) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
-        rusqlite::params![name, category, hsn, gst_rate, base_unit, effective_status]
-    ).map_err(|e| e.to_string())?;
-    Ok(conn.last_insert_rowid())
+    add_item_with_min_stock_inner(conn, name, category, hsn, gst_rate, base_unit, gst_status, None)
 }
 
 #[command]
@@ -380,9 +397,10 @@ pub fn add_item_cmd(
     gst_rate: Option<i64>,
     base_unit: String,
     gst_status: Option<String>,
+    min_stock_level: Option<i64>,
 ) -> Result<i64, String> {
     let conn = get_conn(&app)?;
-    add_item_inner(&conn, name, category, hsn, gst_rate, base_unit, gst_status)
+    add_item_with_min_stock_inner(&conn, name, category, hsn, gst_rate, base_unit, gst_status, min_stock_level)
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -403,6 +421,8 @@ pub struct UpdateItemPayload {
     pub is_active: Option<i64>,
     pub units: Option<Vec<UpdateItemUnitItem>>,
     pub reason: Option<String>,
+    #[serde(default)]
+    pub min_stock_level: Option<i64>,
 }
 
 pub fn update_item_with_user(conn: &mut Connection, payload: UpdateItemPayload, user_name: Option<&str>) -> Result<(), String> {
@@ -513,7 +533,7 @@ pub fn update_item_with_user(conn: &mut Connection, payload: UpdateItemPayload, 
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     tx.execute(
-        "UPDATE items SET name = ?1, category = ?2, hsn = ?3, gst_rate = ?4, base_unit = ?5, gst_status = ?6, is_active = ?7 WHERE id = ?8",
+        "UPDATE items SET name = ?1, category = ?2, hsn = ?3, gst_rate = ?4, base_unit = ?5, gst_status = ?6, is_active = ?7, min_stock_level = COALESCE(?8, min_stock_level) WHERE id = ?9",
         rusqlite::params![
             name_trimmed,
             payload.category,
@@ -522,6 +542,7 @@ pub fn update_item_with_user(conn: &mut Connection, payload: UpdateItemPayload, 
             payload.base_unit.trim(),
             effective_status,
             is_active_val,
+            payload.min_stock_level.map(|v| v.max(0)),
             payload.id
         ],
     ).map_err(|e| e.to_string())?;
@@ -3786,12 +3807,14 @@ pub struct LowStockItem {
 
 pub fn get_low_stock_items_inner(conn: &Connection, threshold_milli: i64) -> Result<Vec<LowStockItem>, String> {
     let mut stmt = conn.prepare(
-        "SELECT i.id, i.name, i.category, i.base_unit, 
-                COALESCE(SUM(s.qty_base), 0) as current_stock_milli
+        "SELECT i.id, i.name, i.category, i.base_unit,
+                COALESCE(SUM(s.qty_base), 0) as current_stock_milli,
+                CASE WHEN COALESCE(i.min_stock_level, 0) > 0 THEN i.min_stock_level ELSE ?1 END as effective_threshold
          FROM items i
          LEFT JOIN stock_ledger s ON s.item_id = i.id
-         GROUP BY i.id, i.name, i.category, i.base_unit
-         HAVING current_stock_milli <= ?1
+         WHERE COALESCE(i.is_active, 1) = 1
+         GROUP BY i.id, i.name, i.category, i.base_unit, i.min_stock_level
+         HAVING current_stock_milli <= effective_threshold
          ORDER BY current_stock_milli ASC"
     ).map_err(|e| e.to_string())?;
 
@@ -3801,12 +3824,13 @@ pub fn get_low_stock_items_inner(conn: &Connection, threshold_milli: i64) -> Res
         let category: Option<String> = row.get(2)?;
         let base_unit: String = row.get(3)?;
         let current_stock_milli: i64 = row.get(4)?;
-        Ok((item_id, name, category, base_unit, current_stock_milli))
+        let effective_threshold: i64 = row.get(5)?;
+        Ok((item_id, name, category, base_unit, current_stock_milli, effective_threshold))
     }).map_err(|e| e.to_string())?;
 
     let mut low_items = Vec::new();
     for r in rows {
-        if let Ok((item_id, name, category, base_unit, current_stock_milli)) = r {
+        if let Ok((item_id, name, category, base_unit, current_stock_milli, effective_threshold)) = r {
             let last_rate: i64 = conn.query_row(
                 "SELECT rate FROM purchase_lines WHERE item_id = ?1 ORDER BY id DESC LIMIT 1",
                 rusqlite::params![item_id],
@@ -3821,7 +3845,7 @@ pub fn get_low_stock_items_inner(conn: &Connection, threshold_milli: i64) -> Res
                 godown_name: "Main Godown".to_string(),
                 current_stock_milli,
                 base_unit,
-                threshold_milli,
+                threshold_milli: effective_threshold,
                 last_purchase_rate: last_rate,
             });
         }
@@ -6456,6 +6480,26 @@ pub fn get_expired_batches_cmd(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
     crate::inventory::get_expired_batches_inner(&conn, &date_str, godown_id)
+}
+
+#[command]
+pub fn get_near_expiry_batches_cmd(
+    app: AppHandle,
+    days_ahead: i64,
+    godown_id: Option<i64>,
+    as_of_date: Option<String>,
+) -> Result<Vec<crate::inventory::NearExpiryBatchInfo>, String> {
+    let conn = get_conn(&app)?;
+    let user_opt = check_permission_for_command(&app, &conn, "get_near_expiry_batches_cmd")?;
+    let date_str = as_of_date
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+    let mut list = crate::inventory::get_near_expiry_batches_inner(&conn, &date_str, days_ahead, godown_id)?;
+    if let Some(ref u) = user_opt {
+        crate::inventory::mask_near_expiry_for_role(&mut list, &u.role);
+    }
+    Ok(list)
 }
 
 #[command]

@@ -325,3 +325,105 @@ pub fn get_expired_batches_inner(
 
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct NearExpiryBatchInfo {
+    pub item_id: i64,
+    pub item_name: String,
+    pub base_unit: String,
+    pub godown_id: i64,
+    pub godown_name: String,
+    pub batch_no: String,
+    pub expiry: String,
+    pub qty_base: i64,
+    pub cost_per_base_unit: i64,
+    pub cost_paise: i64,
+    pub days_left: i64,
+}
+
+pub fn get_near_expiry_batches_inner(
+    conn: &Connection,
+    as_of_date: &str,
+    days_ahead: i64,
+    godown_id: Option<i64>,
+) -> std::result::Result<Vec<NearExpiryBatchInfo>, String> {
+    let clean_date = as_of_date.trim();
+    let base_date = chrono::NaiveDate::parse_from_str(clean_date, "%Y-%m-%d")
+        .map_err(|_| format!("Invalid as_of_date '{}': expected YYYY-MM-DD", clean_date))?;
+    let clamped_days = days_ahead.max(0);
+    let cutoff_date = (base_date + chrono::Duration::days(clamped_days))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let sql = if godown_id.is_some() {
+        "SELECT sl.item_id, i.name, i.base_unit, sl.godown_id, COALESCE(g.name, 'Main Godown'),
+                sl.batch, b.expiry, SUM(sl.qty_base) AS qty_base, COALESCE(b.cost_per_base_unit, 0)
+         FROM stock_ledger sl
+         JOIN items i ON i.id = sl.item_id
+         JOIN batches b ON b.item_id = sl.item_id AND b.batch_no = sl.batch
+         LEFT JOIN godowns g ON g.id = sl.godown_id
+         WHERE COALESCE(i.is_active, 1) = 1
+           AND sl.batch IS NOT NULL AND TRIM(sl.batch) <> ''
+           AND b.expiry IS NOT NULL AND TRIM(b.expiry) <> ''
+           AND b.expiry >= ?1 AND b.expiry <= ?2
+           AND sl.godown_id = ?3
+         GROUP BY sl.item_id, sl.godown_id, sl.batch
+         HAVING SUM(sl.qty_base) > 0
+         ORDER BY b.expiry ASC, i.name ASC, sl.batch ASC"
+    } else {
+        "SELECT sl.item_id, i.name, i.base_unit, sl.godown_id, COALESCE(g.name, 'Main Godown'),
+                sl.batch, b.expiry, SUM(sl.qty_base) AS qty_base, COALESCE(b.cost_per_base_unit, 0)
+         FROM stock_ledger sl
+         JOIN items i ON i.id = sl.item_id
+         JOIN batches b ON b.item_id = sl.item_id AND b.batch_no = sl.batch
+         LEFT JOIN godowns g ON g.id = sl.godown_id
+         WHERE COALESCE(i.is_active, 1) = 1
+           AND sl.batch IS NOT NULL AND TRIM(sl.batch) <> ''
+           AND b.expiry IS NOT NULL AND TRIM(b.expiry) <> ''
+           AND b.expiry >= ?1 AND b.expiry <= ?2
+         GROUP BY sl.item_id, sl.godown_id, sl.batch
+         HAVING SUM(sl.qty_base) > 0
+         ORDER BY b.expiry ASC, i.name ASC, sl.batch ASC"
+    };
+
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let map_row = |row: &rusqlite::Row| {
+        let expiry: String = row.get(6)?;
+        let qty_base: i64 = row.get(7)?;
+        let cost_per_base_unit: i64 = row.get(8)?;
+        let days_left = chrono::NaiveDate::parse_from_str(expiry.trim(), "%Y-%m-%d")
+            .map(|exp_d| (exp_d - base_date).num_days())
+            .unwrap_or(0);
+        let cost_paise = ((qty_base as i128 * cost_per_base_unit as i128) / 1000) as i64;
+        Ok(NearExpiryBatchInfo {
+            item_id: row.get(0)?,
+            item_name: row.get(1)?,
+            base_unit: row.get(2)?,
+            godown_id: row.get(3)?,
+            godown_name: row.get(4)?,
+            batch_no: row.get(5)?,
+            expiry,
+            qty_base,
+            cost_per_base_unit,
+            cost_paise,
+            days_left,
+        })
+    };
+
+    let rows = if let Some(gid) = godown_id {
+        stmt.query_map(params![clean_date, cutoff_date, gid], map_row).map_err(|e| e.to_string())?
+    } else {
+        stmt.query_map(params![clean_date, cutoff_date], map_row).map_err(|e| e.to_string())?
+    };
+
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+pub fn mask_near_expiry_for_role(items: &mut [NearExpiryBatchInfo], role: &str) {
+    if role == "staff" {
+        for item in items {
+            item.cost_per_base_unit = 0;
+            item.cost_paise = 0;
+        }
+    }
+}

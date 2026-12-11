@@ -104,6 +104,7 @@ export function setupDemoMocks() {
           hsn: payload.hsn || null,
           gst_rate: payload.gstRate ?? payload.gst_rate ?? null,
           gst_status: payload.gstStatus || (payload.gstRate > 0 ? "taxable" : payload.gstRate === 0 ? "nil_rated" : "not_set"),
+          min_stock_level: payload.minStockLevel ?? payload.min_stock_level ?? 0,
         };
         store.items.push(newItem);
         return newId;
@@ -126,6 +127,9 @@ export function setupDemoMocks() {
           if (pld.baseUnit || pld.base_unit) it.base_unit = pld.baseUnit ?? pld.base_unit;
           if (pld.category !== undefined) it.category = pld.category;
           if (pld.isActive !== undefined || pld.is_active !== undefined) it.is_active = pld.isActive ?? pld.is_active;
+          if (pld.minStockLevel !== undefined || pld.min_stock_level !== undefined) {
+            it.min_stock_level = pld.minStockLevel ?? pld.min_stock_level;
+          }
         }
         return true;
       }
@@ -799,6 +803,48 @@ export function setupDemoMocks() {
             is_expired: "2025-12-31" < today,
           },
         ];
+      }
+
+      case "get_near_expiry_batches_cmd": {
+        const daysAhead = Number(payload?.daysAhead ?? 60);
+        const item1 = store.items[0];
+        const item2 = store.items[1] || store.items[0];
+        if (!item1) return [];
+        const base = new Date();
+        const addDays = (d: number) => {
+          const dt = new Date(base);
+          dt.setDate(dt.getDate() + d);
+          return dt.toISOString().slice(0, 10);
+        };
+        const samples = [
+          {
+            item_id: item1.id,
+            item_name: item1.name,
+            base_unit: item1.base_unit,
+            godown_id: payload?.godownId || 1,
+            godown_name: "मुख्य गोदाम (दुकान)",
+            batch_no: "B-NEAR-12D",
+            expiry: addDays(12),
+            qty_base: 8_000,
+            cost_per_base_unit: 25_000,
+            cost_paise: 200_000,
+            days_left: 12,
+          },
+          {
+            item_id: item2.id,
+            item_name: item2.name,
+            base_unit: item2.base_unit,
+            godown_id: payload?.godownId || 1,
+            godown_name: "मुख्य गोदाम (दुकान)",
+            batch_no: "B-NEAR-42D",
+            expiry: addDays(42),
+            qty_base: 5_000,
+            cost_per_base_unit: 40_000,
+            cost_paise: 200_000,
+            days_left: 42,
+          },
+        ];
+        return samples.filter((s) => s.days_left <= daysAhead);
       }
 
       case "save_credit_note_cmd": {

@@ -423,6 +423,7 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
     let _ = conn.execute("ALTER TABLE settings ADD COLUMN recovery_locked_until TEXT", []);
     let _ = conn.execute("ALTER TABLE items ADD COLUMN gst_status TEXT DEFAULT 'not_set'", []);
     let _ = conn.execute("ALTER TABLE items ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1", []);
+    let _ = conn.execute("ALTER TABLE items ADD COLUMN min_stock_level INTEGER DEFAULT 0", []);
     let _ = conn.execute("UPDATE items SET gst_status = 'taxable' WHERE (gst_status IS NULL OR gst_status = 'not_set') AND gst_rate > 0", []);
     let _ = conn.execute("UPDATE items SET gst_status = 'nil_rated' WHERE (gst_status IS NULL OR gst_status = 'not_set') AND gst_rate = 0", []);
 

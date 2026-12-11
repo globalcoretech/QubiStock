@@ -405,18 +405,25 @@ describe("Home Redesign & Sidebar Verification (सरल व सीधा ह�
     expect(html).toContain("किससे कितना लेना है");
     expect(html).toContain("उधारी व बाकी हिसाब");
 
-    // 4 Small quick action buttons in 1 line
+    // Quick action strip: Returns (F4/F5), Write-Off (F6), Masters, Reports & Backup
+    expect(html).toContain('data-testid="btn-sales-return"');
+    expect(html).toContain("बिक्री वापसी");
+    expect(html).toContain('data-testid="btn-purchase-return"');
+    expect(html).toContain("खरीद वापसी");
+    expect(html).toContain('data-testid="btn-expiry-writeoff"');
+    expect(html).toContain("एक्सपायरी राइट-ऑफ");
+
     expect(html).toContain('data-testid="btn-add-item"');
-    expect(html).toContain("+ नया सामान जोड़ो");
+    expect(html).toContain("नया सामान");
 
     expect(html).toContain('data-testid="btn-add-party"');
-    expect(html).toContain("+ नया ग्राहक / सप्लायर जोड़ो");
+    expect(html).toContain("+ नई पार्टी");
 
     expect(html).toContain('data-testid="btn-view-reports"');
-    expect(html).toContain("रिपोर्ट देखो");
+    expect(html).toContain("रिपोर्ट");
 
     expect(html).toContain('data-testid="btn-take-backup"');
-    expect(html).toContain("बैकअप लो");
+    expect(html).toContain("बैकअप");
 
     // Zero accounting jargon in Hindi mode
     expect(html).not.toContain("Receivable");

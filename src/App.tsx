@@ -867,6 +867,7 @@ export default function App() {
                       setCurrentView("Items");
                       triggerGlobalRefresh();
                     }}
+                    onSwitchPosVoucherMode={handlePosVoucherSwitch}
                     onPrintInvoice={openPrintModal}
                     t={t}
                     lang={lang}

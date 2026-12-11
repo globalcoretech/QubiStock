@@ -28,6 +28,7 @@ export function EditItemModal({
   const [gstStatus, setGstStatus] = useState<GstStatus>("taxable");
   const [gstRate, setGstRate] = useState("5");
   const [baseUnit, setBaseUnit] = useState("kg");
+  const [minStockLevel, setMinStockLevel] = useState("");
   const [isActive, setIsActive] = useState(true);
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -41,6 +42,7 @@ export function EditItemModal({
       setGstStatus(item.gst_status || (item.gst_rate !== null && item.gst_rate > 0 ? "taxable" : "not_set"));
       setGstRate(item.gst_rate !== null && item.gst_rate !== undefined ? String(item.gst_rate / 1000) : "5");
       setBaseUnit(item.base_unit || "kg");
+      setMinStockLevel(item.min_stock_level && item.min_stock_level > 0 ? String(item.min_stock_level / 1000) : "");
       setIsActive(item.is_active !== 0);
       setReason("");
       setErrorMsg("");
@@ -89,6 +91,8 @@ export function EditItemModal({
 
     setIsSaving(true);
     try {
+      const parsedMinStock = parseFloat(minStockLevel);
+      const minStockMilli = !isNaN(parsedMinStock) && parsedMinStock > 0 ? Math.round(parsedMinStock * 1000) : 0;
       const updatePayload = {
         id: item.id,
         name: name.trim(),
@@ -102,6 +106,8 @@ export function EditItemModal({
         gstStatus: gstStatus,
         is_active: isActive ? 1 : 0,
         isActive: isActive ? 1 : 0,
+        min_stock_level: minStockMilli,
+        minStockLevel: minStockMilli,
         reason: reason.trim() || null,
       };
       await invoke("update_item_cmd", {
@@ -249,6 +255,21 @@ export function EditItemModal({
                   ? "* लेन-देन होने पर मुख्य इकाई नहीं बदली जा सकती।"
                   : "* Base unit locked if item has transactions."}
               </p>
+            </div>
+
+            <div>
+              <label className="block mb-1 text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
+                {lang === "hi" ? `न्यूनतम स्टॉक अलर्ट (${baseUnit})` : `Min Stock Level (${baseUnit})`}
+              </label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={minStockLevel}
+                onChange={(e) => setMinStockLevel(e.target.value)}
+                placeholder={lang === "hi" ? "0 = डिफ़ॉल्ट सीमा" : "0 = global default"}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 font-mono"
+              />
             </div>
 
             <div>

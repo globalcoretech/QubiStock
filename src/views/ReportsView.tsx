@@ -19,6 +19,7 @@ import {
   PartyItemSummary,
   SessionUser,
   ExpiredBatchInfo,
+  NearExpiryBatchInfo,
   ExpiryWriteoffReportRow,
 } from "../types";
 import { Translations, Language } from "../i18n";
@@ -132,6 +133,8 @@ export function ReportsView({
   const [hsnSummary, setHsnSummary] = useState<HsnSummaryReport | null>(null);
   const [profitReport, setProfitReport] = useState<ProfitReport | null>(null);
   const [expiredBatches, setExpiredBatches] = useState<ExpiredBatchInfo[]>([]);
+  const [nearExpiryBatches, setNearExpiryBatches] = useState<NearExpiryBatchInfo[]>([]);
+  const [expiryFilter, setExpiryFilter] = useState<"all" | "expiring_30" | "expiring_60">("all");
   const [writeoffRows, setWriteoffRows] = useState<ExpiryWriteoffReportRow[]>([]);
 
   // Report 1: Sales & Profit: With GST vs Without GST
@@ -327,11 +330,13 @@ export function ReportsView({
           setPartyItemsReport(null);
         }
       } else if (activeTab === "expiry_writeoffs") {
-        const [expList, woList] = await Promise.all([
+        const [expList, nearList, woList] = await Promise.all([
           invoke<ExpiredBatchInfo[]>("get_expired_batches_cmd", { asOfDate: toDate, godownId: null }).catch(() => []),
+          invoke<NearExpiryBatchInfo[]>("get_near_expiry_batches_cmd", { daysAhead: 60, godownId: null, asOfDate: toDate }).catch(() => []),
           invoke<ExpiryWriteoffReportRow[]>("get_expiry_writeoff_report_cmd", { fromDate, toDate }).catch(() => []),
         ]);
         setExpiredBatches(Array.isArray(expList) ? expList : []);
+        setNearExpiryBatches(Array.isArray(nearList) ? nearList : []);
         setWriteoffRows(Array.isArray(woList) ? woList : []);
       }
     } catch (err) {
@@ -1740,14 +1745,48 @@ export function ReportsView({
 
       {activeTab === "expiry_writeoffs" && (
         <div data-testid="expiry-writeoffs-report" className="flex-1 min-h-0 overflow-y-auto space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-border">
+              <button
+                type="button"
+                onClick={() => setExpiryFilter("all")}
+                className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                  expiryFilter === "all" ? "bg-white text-ink shadow-2xs" : "text-muted hover:text-ink"
+                }`}
+              >
+                {lang === "hi" ? "सभी (All)" : "All"}
+              </button>
+              <button
+                type="button"
+                data-testid="reports-expiring-30-pill"
+                onClick={() => setExpiryFilter("expiring_30")}
+                className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                  expiryFilter === "expiring_30" ? "bg-rose-600 text-white shadow-2xs" : "text-muted hover:text-rose-700"
+                }`}
+              >
+                {lang === "hi" ? "एक्सपायर (30 दिन)" : "Expiring Soon (30d)"} ({nearExpiryBatches.filter((b) => b.days_left <= 30).length})
+              </button>
+              <button
+                type="button"
+                data-testid="reports-expiring-60-pill"
+                onClick={() => setExpiryFilter("expiring_60")}
+                className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                  expiryFilter === "expiring_60" ? "bg-amber-600 text-white shadow-2xs" : "text-muted hover:text-amber-700"
+                }`}
+              >
+                {lang === "hi" ? "एक्सपायर (60 दिन)" : "Expiring Soon (60d)"} ({nearExpiryBatches.length})
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="bg-rose-50 border border-rose-200 rounded-panel p-2.5">
               <span className="text-[10px] font-bold uppercase text-rose-900 block">Expired Batches in Stock</span>
               <div className="text-xl font-serif font-bold text-rose-950 mt-0.5">{expiredBatches.length}</div>
             </div>
             <div className="bg-amber-50 border border-amber-200 rounded-panel p-2.5">
-              <span className="text-[10px] font-bold uppercase text-amber-900 block">Write-Off Entries</span>
-              <div className="text-xl font-serif font-bold text-amber-950 mt-0.5">{writeoffRows.length}</div>
+              <span className="text-[10px] font-bold uppercase text-amber-900 block">Expiring Within 60 Days</span>
+              <div className="text-xl font-serif font-bold text-amber-950 mt-0.5">{nearExpiryBatches.length}</div>
             </div>
             <div className="bg-red-50 border border-red-200 rounded-panel p-2.5">
               <span className="text-[10px] font-bold uppercase text-red-900 block">Est. Write-Off Loss</span>
@@ -1757,6 +1796,55 @@ export function ReportsView({
             </div>
           </div>
 
+          <div className="bg-surface border border-border rounded-panel overflow-hidden">
+            <div className="px-3 py-2 bg-amber-50/70 border-b border-border text-xs font-bold text-amber-900">
+              {expiryFilter === "expiring_30"
+                ? `Near-Expiry Batches (Next 30 Days as of ${toDate})`
+                : `Near-Expiry Batches (Next 60 Days as of ${toDate})`}
+            </div>
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50 border-b border-border text-[11px] text-muted uppercase">
+                <tr>
+                  <th className="py-2 px-3">Item</th>
+                  <th className="py-2 px-3">Batch No</th>
+                  <th className="py-2 px-3">Expiry / Days Left</th>
+                  <th className="py-2 px-3 text-right">Qty</th>
+                  {!isStaff && <th className="py-2 px-3 text-right">Est. Value</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {nearExpiryBatches.filter((b) => expiryFilter !== "expiring_30" || b.days_left <= 30).length === 0 ? (
+                  <tr>
+                    <td colSpan={isStaff ? 4 : 5} className="py-4 text-center text-muted">
+                      No batches expiring in this window.
+                    </td>
+                  </tr>
+                ) : (
+                  nearExpiryBatches
+                    .filter((b) => expiryFilter !== "expiring_30" || b.days_left <= 30)
+                    .map((b, i) => (
+                      <tr key={`near-${b.item_id}-${b.batch_no}-${i}`}>
+                        <td className="py-2 px-3 font-semibold">{b.item_name}</td>
+                        <td className="py-2 px-3 font-mono font-bold text-amber-900">{b.batch_no}</td>
+                        <td className="py-2 px-3 font-mono">
+                          {b.expiry} ({b.days_left}d)
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold">
+                          {(b.qty_base / 1000).toFixed(2)} {b.base_unit}
+                        </td>
+                        {!isStaff && (
+                          <td className="py-2 px-3 text-right font-mono font-bold">
+                            {formatCurrency(b.cost_paise)}
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {expiryFilter === "all" && (
           <div className="bg-surface border border-border rounded-panel overflow-hidden">
             <div className="px-3 py-2 bg-rose-50/70 border-b border-border text-xs font-bold text-rose-900">
               Expired Batches Currently in Stock (as of {toDate})
@@ -1790,7 +1878,9 @@ export function ReportsView({
               </tbody>
             </table>
           </div>
+          )}
 
+          {expiryFilter === "all" && (
           <div className="bg-surface border border-border rounded-panel overflow-hidden">
             <div className="px-3 py-2 bg-slate-50 border-b border-border text-xs font-bold text-ink">
               Expiry Write-Off Loss Register
@@ -1834,6 +1924,7 @@ export function ReportsView({
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 

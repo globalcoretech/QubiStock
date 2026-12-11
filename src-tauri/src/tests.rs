@@ -2947,6 +2947,7 @@ fn test_stage2_item_alteration_rules() {
         is_active: Some(1),
         reason: None,
         units: None,
+        min_stock_level: None,
     }).unwrap_err();
     assert!(dup_err.contains("already exists"));
 
@@ -2962,6 +2963,7 @@ fn test_stage2_item_alteration_rules() {
         is_active: Some(1),
         reason: None,
         units: None,
+        min_stock_level: None,
     }).unwrap_err();
     assert!(gst_err.contains("between 0% and 28%"));
 
@@ -2977,6 +2979,7 @@ fn test_stage2_item_alteration_rules() {
         is_active: Some(1),
         reason: None,
         units: None,
+        min_stock_level: None,
     }).unwrap_err();
     assert!(hsn_err.contains("digits only"));
 
@@ -2992,6 +2995,7 @@ fn test_stage2_item_alteration_rules() {
         is_active: Some(1),
         reason: Some("Changed to kg".to_string()),
         units: None,
+        min_stock_level: None,
     }).unwrap();
 
     // Add initial stock so sale does not trigger oversell block
@@ -3035,6 +3039,7 @@ fn test_stage2_item_alteration_rules() {
         is_active: Some(1),
         reason: None,
         units: None,
+        min_stock_level: None,
     }).unwrap_err();
     assert!(unit_block_err.contains("base unit cannot be changed"));
 
@@ -3054,6 +3059,7 @@ fn test_stage2_item_alteration_rules() {
         is_active: Some(0),
         reason: Some("Seasonal deactivation".to_string()),
         units: None,
+        min_stock_level: None,
     }).unwrap();
 
     // Active filter hides inactive item
@@ -3304,6 +3310,7 @@ fn test_stage2_snapshot_preserves_old_bills() {
         is_active: Some(1),
         reason: Some("HSN & GST rate revised by government".to_string()),
         units: None,
+        min_stock_level: None,
     }).unwrap();
 
     // Verify item in items table has changed
@@ -7268,6 +7275,7 @@ fn test_audit_log_from_real_inner_commands_by_owner() {
             gst_status: Some("taxable".to_string()),
             units: None,
             reason: Some("Upgraded to Premium Gold brand for season".to_string()),
+            min_stock_level: None,
         },
         Some(&owner.name),
     ).unwrap();
@@ -8329,4 +8337,94 @@ fn test_v0114_returnable_invoices_and_max_returnable_qty() {
 
     let details_after = get_invoice_for_return_inner(&conn, "KK/26-27/0001", "credit_note").unwrap();
     assert_eq!(details_after.lines[0].max_returnable_qty, 4_000);
+}
+
+#[test]
+fn test_v0115_near_expiry_batches_and_min_stock_level() {
+    use crate::commands::{add_item_with_min_stock_inner, get_items_inner, get_low_stock_items_inner};
+    use crate::inventory::{add_stock_ledger_entry, get_near_expiry_batches_inner, mask_near_expiry_for_role, upsert_batch};
+
+    let conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", []).unwrap();
+
+    // Item 1: custom min_stock_level = 25 bags (25_000 milli)
+    let id1 = add_item_with_min_stock_inner(
+        &conn,
+        "DAP 50kg".to_string(),
+        Some("fertilizer".to_string()),
+        Some("3105".to_string()),
+        Some(5000),
+        "bag".to_string(),
+        Some("taxable".to_string()),
+        Some(25_000),
+    ).unwrap();
+
+    // Item 2: min_stock_level = 0 (uses global fallback 10_000)
+    let id2 = add_item_with_min_stock_inner(
+        &conn,
+        "Seed Pack".to_string(),
+        Some("seed".to_string()),
+        Some("1209".to_string()),
+        Some(0),
+        "pkt".to_string(),
+        Some("nil_rated".to_string()),
+        None,
+    ).unwrap();
+
+    // Item 3: inactive item with 0 stock (must NOT appear in low stock)
+    let id3 = add_item_with_min_stock_inner(
+        &conn,
+        "Discontinued Spray".to_string(),
+        None,
+        None,
+        Some(18000),
+        "ltr".to_string(),
+        None,
+        Some(50_000),
+    ).unwrap();
+    conn.execute("UPDATE items SET is_active = 0 WHERE id = ?1", [id3]).unwrap();
+
+    // Verify get_items_inner reads min_stock_level
+    let items = get_items_inner(&conn).unwrap();
+    let dap_item = items.iter().find(|i| i.id == id1).unwrap();
+    assert_eq!(dap_item.min_stock_level, Some(25_000));
+
+    // Stock: DAP has 20 bags (<= 25_000 custom min -> LOW!), Seed has 15 pkts (> 10_000 fallback -> NOT LOW)
+    upsert_batch(&conn, id1, "B-EXP-PAST", Some("2026-12-01"), 50_000).unwrap(); // expired before 2026-12-11
+    upsert_batch(&conn, id1, "B-EXP-15D", Some("2026-12-26"), 100_000).unwrap(); // 15 days left, rate 1000.00
+    upsert_batch(&conn, id1, "B-EXP-45D", Some("2027-01-25"), 80_000).unwrap(); // 45 days left, rate 800.00
+    upsert_batch(&conn, id1, "B-EXP-90D", Some("2027-03-11"), 90_000).unwrap(); // 90 days left (> 60d)
+
+    add_stock_ledger_entry(&conn, "2026-11-01", id1, 1, 5_000, "purchase", Some("P1"), None, None, Some("B-EXP-PAST")).unwrap();
+    add_stock_ledger_entry(&conn, "2026-11-01", id1, 1, 10_000, "purchase", Some("P1"), None, None, Some("B-EXP-15D")).unwrap();
+    add_stock_ledger_entry(&conn, "2026-11-01", id1, 1, 5_000, "purchase", Some("P1"), None, None, Some("B-EXP-45D")).unwrap();
+    // B-EXP-90D has 0 qty (bought 2, sold 2) -> should not appear even if within window
+    add_stock_ledger_entry(&conn, "2026-11-01", id2, 1, 15_000, "purchase", Some("P2"), None, None, Some("S-B1")).unwrap();
+
+    // Test get_low_stock_items_inner with fallback 10_000
+    let low_items = get_low_stock_items_inner(&conn, 10_000).unwrap();
+    assert_eq!(low_items.len(), 1);
+    assert_eq!(low_items[0].item_id, id1);
+    assert_eq!(low_items[0].current_stock_milli, 20_000);
+    assert_eq!(low_items[0].threshold_milli, 25_000);
+
+    // Test 30-day near-expiry window as of 2026-12-11: only B-EXP-15D (15 days left, cost_paise = 10 * 100_000 = 1_000_000)
+    let near_30 = get_near_expiry_batches_inner(&conn, "2026-12-11", 30, None).unwrap();
+    assert_eq!(near_30.len(), 1);
+    assert_eq!(near_30[0].batch_no, "B-EXP-15D");
+    assert_eq!(near_30[0].days_left, 15);
+    assert_eq!(near_30[0].cost_paise, 1_000_000);
+
+    // Test 60-day near-expiry window: B-EXP-15D (15d) then B-EXP-45D (45d), sorted earliest first
+    let mut near_60 = get_near_expiry_batches_inner(&conn, "2026-12-11", 60, Some(1)).unwrap();
+    assert_eq!(near_60.len(), 2);
+    assert_eq!(near_60[0].batch_no, "B-EXP-15D");
+    assert_eq!(near_60[1].batch_no, "B-EXP-45D");
+    assert_eq!(near_60[1].days_left, 45);
+    assert_eq!(near_60[1].cost_paise, 400_000);
+
+    // Staff masking zeroes cost fields
+    mask_near_expiry_for_role(&mut near_60, "staff");
+    assert_eq!(near_60[0].cost_paise, 0);
+    assert_eq!(near_60[0].cost_per_base_unit, 0);
 }

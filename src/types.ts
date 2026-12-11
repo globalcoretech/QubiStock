@@ -327,6 +327,7 @@ export interface Item {
   gst_status?: GstStatus;
   is_active?: number;
   category?: string | null;
+  min_stock_level?: number | null; // milli-units (0 = use global threshold)
 }
 
 export interface ItemUnit {
@@ -938,4 +939,18 @@ export interface InvoiceForReturnDetails {
   party_name: string;
   godown_id?: number | null;
   lines: ReturnableInvoiceLine[];
+}
+
+export interface NearExpiryBatchInfo {
+  item_id: number;
+  item_name: string;
+  base_unit: string;
+  godown_id: number;
+  godown_name: string;
+  batch_no: string;
+  expiry: string;
+  qty_base: number; // milli-units
+  cost_per_base_unit: number; // paise
+  cost_paise: number;
+  days_left: number;
 }

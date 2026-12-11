@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppSettings, StockItem, Godown, Movement, SessionUser } from "../types";
+import { AppSettings, StockItem, Godown, Movement, SessionUser, NearExpiryBatchInfo } from "../types";
 import { Translations, Language } from "../i18n";
 import { 
   Search, 
@@ -118,6 +118,8 @@ function MovementModal({
 export function StockView({ settings, refreshTrigger, t, lang, currentUser }: StockViewProps) {
   const isStaff = currentUser?.role === "staff";
   const [stock, setStock] = useState<StockItem[]>([]);
+  const [nearExpiryBatches, setNearExpiryBatches] = useState<NearExpiryBatchInfo[]>([]);
+  const [stockFilter, setStockFilter] = useState<"all" | "expiring_30" | "expiring_60">("all");
   const [godowns, setGodowns] = useState<Godown[]>([]);
   const [selectedGodownId, setSelectedGodownId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -129,10 +131,14 @@ export function StockView({ settings, refreshTrigger, t, lang, currentUser }: St
 
   const loadData = async () => {
     try {
-      const res = await invoke<StockItem[]>("get_stock_list_cmd");
+      const [res, gdRes, nearRes] = await Promise.all([
+        invoke<StockItem[]>("get_stock_list_cmd"),
+        invoke<Godown[]>("get_godowns_cmd"),
+        invoke<NearExpiryBatchInfo[]>("get_near_expiry_batches_cmd", { daysAhead: 60, godownId: null }).catch(() => []),
+      ]);
       setStock(res);
-      const gdRes = await invoke<Godown[]>("get_godowns_cmd");
       setGodowns(gdRes);
+      setNearExpiryBatches(Array.isArray(nearRes) ? nearRes : []);
     } catch (e) {
       console.error("StockView load error:", e);
     }
@@ -144,7 +150,7 @@ export function StockView({ settings, refreshTrigger, t, lang, currentUser }: St
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, selectedGodownId]);
+  }, [searchQuery, selectedGodownId, stockFilter]);
 
   const filteredStock = stock.filter((s) => {
     const matchesGodown = selectedGodownId === "all" || s.godown_id.toString() === selectedGodownId;
@@ -153,10 +159,27 @@ export function StockView({ settings, refreshTrigger, t, lang, currentUser }: St
     return matchesGodown && matchesSearch;
   });
 
+  const filteredNearExpiry = nearExpiryBatches.filter((b) => {
+    const maxDays = stockFilter === "expiring_30" ? 30 : 60;
+    if (b.days_left > maxDays) return false;
+    const matchesGodown = selectedGodownId === "all" || b.godown_id.toString() === selectedGodownId;
+    const term = searchQuery.toLowerCase().trim();
+    const matchesSearch =
+      !term ||
+      b.item_name.toLowerCase().includes(term) ||
+      b.batch_no.toLowerCase().includes(term) ||
+      b.godown_name.toLowerCase().includes(term);
+    return matchesGodown && matchesSearch;
+  });
+
   const totalStockValue = filteredStock.reduce((acc, curr) => acc + curr.stock_value, 0);
 
-  const totalItems = filteredStock.length;
+  const totalItems = stockFilter === "all" ? filteredStock.length : filteredNearExpiry.length;
   const paginatedStock = filteredStock.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  );
+  const paginatedNearExpiry = filteredNearExpiry.slice(
     (currentPage - 1) * pageSize,
     currentPage * pageSize
   );
@@ -222,6 +245,39 @@ export function StockView({ settings, refreshTrigger, t, lang, currentUser }: St
               </option>
             ))}
           </select>
+
+          {/* Expiring Soon Filter Pills */}
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setStockFilter("all")}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-all ${
+                stockFilter === "all" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {lang === "hi" ? "सभी स्टॉक" : "All Stock"}
+            </button>
+            <button
+              type="button"
+              data-testid="stock-expiring-30-pill"
+              onClick={() => setStockFilter("expiring_30")}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-all ${
+                stockFilter === "expiring_30" ? "bg-rose-600 text-white shadow-2xs" : "text-slate-600 hover:text-rose-700"
+              }`}
+            >
+              {lang === "hi" ? "एक्सपायर (30 दिन)" : "Expiring Soon (30d)"} ({nearExpiryBatches.filter((b) => b.days_left <= 30).length})
+            </button>
+            <button
+              type="button"
+              data-testid="stock-expiring-60-pill"
+              onClick={() => setStockFilter("expiring_60")}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-all ${
+                stockFilter === "expiring_60" ? "bg-amber-600 text-white shadow-2xs" : "text-slate-600 hover:text-amber-700"
+              }`}
+            >
+              {lang === "hi" ? "एक्सपायर (60 दिन)" : "Expiring Soon (60d)"} ({nearExpiryBatches.length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -261,6 +317,7 @@ export function StockView({ settings, refreshTrigger, t, lang, currentUser }: St
       {/* Paginated Stock Table Card */}
       <div className="flex-1 min-h-0 flex flex-col border border-slate-200/80 rounded-xl overflow-hidden bg-white shadow-2xs">
         <div className="flex-1 min-h-0 overflow-auto">
+          {stockFilter === "all" ? (
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 bg-slate-50/90 backdrop-blur-xs text-slate-600 font-semibold border-b border-slate-200 z-10">
               <tr>
@@ -328,6 +385,54 @@ export function StockView({ settings, refreshTrigger, t, lang, currentUser }: St
               )}
             </tbody>
           </table>
+          ) : (
+          <table className="w-full text-left border-collapse text-xs">
+            <thead className="sticky top-0 bg-slate-50/90 backdrop-blur-xs text-slate-600 font-semibold border-b border-slate-200 z-10">
+              <tr>
+                <th className="py-2 px-3">{t.stock.itemName}</th>
+                <th className="py-2 px-3">{lang === "hi" ? "बैच नं." : "Batch No"}</th>
+                <th className="py-2 px-3">{t.common.godown}</th>
+                <th className="py-2 px-3">{lang === "hi" ? "एक्सपायरी / शेष दिन" : "Expiry / Days Left"}</th>
+                <th className="py-2 px-3 text-right">{t.stock.availableQty}</th>
+                {!isStaff && <th className="py-2 px-3 text-right">{t.stock.stockValue}</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {paginatedNearExpiry.length === 0 ? (
+                <tr>
+                  <td colSpan={isStaff ? 5 : 6}>
+                    <EmptyTableMessage message={lang === "hi" ? "इस अवधि में कोई बैच एक्सपायर नहीं हो रहा है" : "No batches expiring in this window"} />
+                  </td>
+                </tr>
+              ) : (
+                paginatedNearExpiry.map((b, i) => (
+                  <tr key={`${b.item_id}-${b.batch_no}-${i}`} className="hover:bg-amber-50/40 transition-colors">
+                    <td className="py-2 px-3 font-medium text-slate-900">{b.item_name}</td>
+                    <td className="py-2 px-3 font-mono font-bold text-slate-700">{b.batch_no}</td>
+                    <td className="py-2 px-3 text-slate-600 text-[11px]">{b.godown_name}</td>
+                    <td className="py-2 px-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border ${
+                        b.days_left <= 30
+                          ? "bg-rose-100 text-rose-800 border-rose-300"
+                          : "bg-amber-100 text-amber-800 border-amber-300"
+                      }`}>
+                        {b.expiry} ({b.days_left}d)
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 font-mono font-bold text-right text-slate-900">
+                      {(b.qty_base / 1000).toFixed(2)} {b.base_unit}
+                    </td>
+                    {!isStaff && (
+                      <td className="py-2 px-3 font-mono font-bold text-right text-slate-900">
+                        {formatCurrency(b.cost_paise)}
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+          )}
         </div>
 
         {/* Pagination at bottom */}

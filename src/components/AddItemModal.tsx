@@ -31,6 +31,7 @@ export function AddItemModal({
   const [gstStatus, setGstStatus] = useState<GstStatus>("taxable");
   const [gstRate, setGstRate] = useState("5");
   const [openingStock, setOpeningStock] = useState("");
+  const [minStockLevel, setMinStockLevel] = useState("");
   const [altUnit, setAltUnit] = useState("");
   const [factor, setFactor] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -44,6 +45,7 @@ export function AddItemModal({
       setGstStatus("taxable");
       setGstRate("5");
       setOpeningStock("");
+      setMinStockLevel("");
       setAltUnit("");
       setFactor("");
       setErrorMsg("");
@@ -92,6 +94,8 @@ export function AddItemModal({
 
     setIsSaving(true);
     try {
+      const parsedMinStock = parseFloat(minStockLevel);
+      const minStockMilli = !isNaN(parsedMinStock) && parsedMinStock > 0 ? Math.round(parsedMinStock * 1000) : 0;
       const id = await invoke<number>("add_item_cmd", {
         name: name.trim(),
         category: null,
@@ -99,6 +103,7 @@ export function AddItemModal({
         gstRate: g,
         baseUnit: unit,
         gstStatus: gstStatus,
+        minStockLevel: minStockMilli,
       });
 
       if (altUnit.trim() && factor) {
@@ -270,21 +275,39 @@ export function AddItemModal({
             )}
           </div>
 
-          <div className="pt-2 border-t border-slate-100">
-            <label className="block mb-1 text-[11px] font-bold text-slate-600">
-              {lang === "hi"
-                ? `ओपनिंग स्टॉक / शुरुआती मात्रा (${unit}) — Sale के लिए तुरंत उपलब्ध`
-                : `Opening Stock (${unit}) — Optional, ready for immediate sale`}
-            </label>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-emerald-600 font-mono"
-              placeholder={lang === "hi" ? "जैसे: 50 (खाली छोड़ें यदि 0 हो)" : "e.g. 50 (leave blank if 0)"}
-              value={openingStock}
-              onChange={(e) => setOpeningStock(e.target.value)}
-            />
+          <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block mb-1 text-[11px] font-bold text-slate-600">
+                {lang === "hi"
+                  ? `ओपनिंग स्टॉक (${unit})`
+                  : `Opening Stock (${unit})`}
+              </label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-emerald-600 font-mono"
+                placeholder={lang === "hi" ? "जैसे: 50 (वैकल्पिक)" : "e.g. 50 (optional)"}
+                value={openingStock}
+                onChange={(e) => setOpeningStock(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="block mb-1 text-[11px] font-bold text-slate-600">
+                {lang === "hi"
+                  ? `न्यूनतम स्टॉक अलर्ट (${unit})`
+                  : `Min Stock Alert (${unit})`}
+              </label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-emerald-600 font-mono"
+                placeholder={lang === "hi" ? "जैसे: 10 (वैकल्पिक)" : "e.g. 10 (optional)"}
+                value={minStockLevel}
+                onChange={(e) => setMinStockLevel(e.target.value)}
+              />
+            </div>
           </div>
 
           <div className="pt-2 border-t border-slate-100">

@@ -224,6 +224,7 @@ fn main() {
             commands::get_daybook_payments_cmd,
             commands::get_item_batches_cmd,
             commands::get_expired_batches_cmd,
+            commands::get_near_expiry_batches_cmd,
             commands::save_credit_note_cmd,
             commands::save_debit_note_cmd,
             commands::save_expiry_writeoff_cmd,

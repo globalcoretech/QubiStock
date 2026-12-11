@@ -33,6 +33,7 @@ export function ItemsView({
   const [gstStatus, setGstStatus] = useState<GstStatus>("taxable");
   const [gstRate, setGstRate] = useState("5");
   const [unit, setUnit] = useState("kg");
+  const [minStockLevel, setMinStockLevel] = useState("");
   const [altUnit, setAltUnit] = useState("");
   const [factor, setFactor] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -93,6 +94,8 @@ export function ItemsView({
         g = null;
       }
 
+      const parsedMin = parseFloat(minStockLevel);
+      const minStockMilli = !isNaN(parsedMin) && parsedMin > 0 ? Math.round(parsedMin * 1000) : 0;
       const id = await invoke<number>("add_item_cmd", {
         name: name.trim(),
         category: null,
@@ -100,6 +103,7 @@ export function ItemsView({
         gstRate: g,
         baseUnit: unit,
         gstStatus: gstStatus,
+        minStockLevel: minStockMilli,
       });
       if (altUnit.trim() && factor) {
         await invoke("add_item_unit_cmd", {
@@ -112,6 +116,7 @@ export function ItemsView({
       setHsn("");
       setGstStatus("taxable");
       setGstRate("5");
+      setMinStockLevel("");
       setAltUnit("");
       setFactor("");
       setIsFormOpen(false);
@@ -257,6 +262,21 @@ export function ItemsView({
                   <option value="packet">{lang === "hi" ? "पैकेट (packet)" : "Packet (packet)"}</option>
                   <option value="piece">{lang === "hi" ? "नग (piece)" : "Piece (piece)"}</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {lang === "hi" ? `न्यूनतम स्टॉक (${unit})` : `Min Stock (${unit})`}
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder={lang === "hi" ? "जैसे: 10" : "e.g. 10"}
+                  value={minStockLevel}
+                  onChange={(e) => setMinStockLevel(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono bg-white focus:ring-1 focus:ring-emerald-500 outline-none"
+                />
               </div>
 
               <div>
