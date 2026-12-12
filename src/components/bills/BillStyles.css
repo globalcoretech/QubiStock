@@ -83,7 +83,8 @@
 
   .screen-preview-a4,
   .screen-preview-a5,
-  .screen-preview-a6 {
+  .screen-preview-a6,
+  .screen-preview-thermal_80 {
     width: 100% !important;
     min-height: 0 !important;
     height: auto !important;

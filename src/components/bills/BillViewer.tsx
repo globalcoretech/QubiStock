@@ -3,6 +3,7 @@ import { BillData, BillFormat, BillTaxMode } from "../../types";
 import { BillA4 } from "./BillA4";
 import { BillA5 } from "./BillA5";
 import { BillA6 } from "./BillA6";
+import { BillThermal80 } from "./BillThermal80";
 import { generateUpiQrDataUrl } from "../../utils/qrCode";
 import "./BillStyles.css";
 
@@ -64,19 +65,30 @@ export const BillViewer: React.FC<BillViewerProps> = ({
           <span className="text-xs font-bold text-slate-700 px-1">
             आकार (Size):
           </span>
-          {(["A4", "A5", "A6"] as BillFormat[]).map((fmt) => (
+          {(["A4", "A5", "A6", "thermal_80"] as BillFormat[]).map((fmt, idx) => (
             <button
               key={fmt}
               type="button"
               data-testid={`bill-format-btn-${fmt}`}
               onClick={() => handleFormatSelect(fmt)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
                 format === fmt
                   ? "bg-forest text-white shadow-xs"
                   : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-200"
               }`}
             >
-              {fmt}
+              <span>{fmt === "thermal_80" ? "80mm Thermal" : fmt}</span>
+              {isModal && (
+                <kbd
+                  className={`text-[10px] font-mono px-1 rounded ${
+                    format === fmt
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-100 text-slate-500 border border-slate-200"
+                  }`}
+                >
+                  {idx + 1}
+                </kbd>
+              )}
             </button>
           ))}
         </div>
@@ -92,6 +104,9 @@ export const BillViewer: React.FC<BillViewerProps> = ({
         )}
         {format === "A6" && (
           <BillA6 bill={bill} qrDataUrl={qrUrl} isPrintPreview={!isModal} />
+        )}
+        {format === "thermal_80" && (
+          <BillThermal80 bill={bill} qrDataUrl={qrUrl} isPrintPreview={!isModal} />
         )}
       </div>
     </div>

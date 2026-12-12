@@ -20,7 +20,6 @@ import { formatCurrency } from "../utils/formatters";
 import { formatBillNumber } from "../utils/billNumber";
 import { localTodayIso } from "../utils/dateUtils";
 import { SearchableSelect } from "../components/SearchableSelect";
-import { FeedbackBanner } from "../components/FeedbackBanner";
 import { AddPartyModal } from "../components/AddPartyModal";
 import { AddItemModal } from "../components/AddItemModal";
 import { Pagination } from "../components/Pagination";
@@ -277,7 +276,14 @@ export function TransactionView({
   const [paidAmountRupees, setPaidAmountRupees] = useState("");
 
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [showKeyHints, setShowKeyHints] = useState(false);
   const [lastSavedInvoiceNo, setLastSavedInvoiceNo] = useState("");
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(null), 5000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
   const [pendingTaxMode, setPendingTaxMode] = useState<"with_tax" | "without_tax" | "none" | "whatsapp">("with_tax");
   const [alterationReason, setAlterationReason] = useState("");
   const [isLoadingAlteration, setIsLoadingAlteration] = useState(false);
@@ -1324,13 +1330,54 @@ export function TransactionView({
       : "Expiry / Damage Write-Off";
 
   return (
-    <div className="h-full max-h-full flex flex-col justify-between overflow-hidden gap-2 text-ink font-body select-none">
+    <div className="h-full max-h-full flex flex-col justify-between overflow-hidden gap-1.5 text-ink font-body select-none relative">
+      {/* Floating Top-Right Toast (Zero Layout Shift) */}
+      {(feedback || hasOversell) && (
+        <div
+          data-testid="pos-floating-toast"
+          className="fixed top-16 right-4 z-[9000] flex flex-col gap-1.5 max-w-sm pointer-events-auto"
+        >
+          {feedback && (
+            <div
+              className={`px-3 py-2 rounded-xl border shadow-lg text-xs font-semibold flex items-start justify-between gap-2 ${
+                feedback.isError
+                  ? "bg-red-50 border-red-300 text-red-900"
+                  : "bg-emerald-50 border-emerald-300 text-emerald-950"
+              }`}
+            >
+              <div className="flex items-start gap-1.5 min-w-0">
+                <AlertCircle
+                  size={15}
+                  className={`flex-shrink-0 mt-0.5 ${feedback.isError ? "text-red-600" : "text-emerald-600"}`}
+                />
+                <span className="break-words">{feedback.message}</span>
+              </div>
+              <button
+                type="button"
+                data-testid="pos-toast-close-btn"
+                onClick={() => setFeedback(null)}
+                className="p-0.5 rounded hover:bg-black/10 flex-shrink-0 cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
+          {hasOversell && (
+            <div className="bg-red-50 border border-red-300 text-red-900 px-3 py-2 rounded-xl shadow-lg text-xs font-bold flex items-center gap-1.5">
+              <AlertCircle size={15} className="text-red-600 flex-shrink-0" />
+              <span>{t.salePurchase.stockError} ({oversoldItemName})</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* POS Voucher Mode Switcher Bar */}
       <div
         data-testid="pos-voucher-mode-bar"
-        className="bg-surface border border-border rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 flex-shrink-0"
+        className="bg-surface border border-border rounded-lg px-2 py-0.5 flex items-center justify-between gap-2 flex-shrink-0"
       >
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-1 flex-wrap">
           {posModes.map((m) => {
             const active = activeMode === m.mode;
             return (
@@ -1339,7 +1386,7 @@ export function TransactionView({
                 type="button"
                 data-testid={`pos-mode-${m.mode}`}
                 onClick={() => switchVoucherMode(m.mode)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors flex items-center gap-1 cursor-pointer ${
                   active
                     ? m.activeCls
                     : "bg-paper border-border text-ink hover:bg-slate-100"
@@ -1347,7 +1394,7 @@ export function TransactionView({
               >
                 <span>{m.label}</span>
                 <kbd
-                  className={`px-1 py-0.5 rounded text-[9px] font-mono ${
+                  className={`px-1 py-0 rounded text-[9px] font-mono ${
                     active ? "bg-black/20 text-white" : "bg-slate-200/80 text-slate-700"
                   }`}
                 >
@@ -1357,30 +1404,45 @@ export function TransactionView({
             );
           })}
         </div>
-        {isExpiryWriteoff && (
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          {isExpiryWriteoff && (
+            <button
+              type="button"
+              data-testid="load-expired-batches-btn"
+              onClick={loadExpiredBatches}
+              className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 border border-rose-300 text-rose-800 hover:bg-rose-100 flex items-center gap-1 cursor-pointer flex-shrink-0"
+            >
+              <span>Load All Expired Batches</span>
+              <kbd className="px-1 py-0 rounded text-[9px] font-mono bg-rose-200 text-rose-900">Alt+L</kbd>
+            </button>
+          )}
           <button
             type="button"
-            data-testid="load-expired-batches-btn"
-            onClick={loadExpiredBatches}
-            className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-rose-50 border border-rose-300 text-rose-800 hover:bg-rose-100 flex items-center gap-1.5 cursor-pointer flex-shrink-0"
+            data-testid="toggle-key-hints-btn"
+            onClick={() => setShowKeyHints((prev) => !prev)}
+            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+              showKeyHints
+                ? "bg-emerald-700 text-white border-emerald-700"
+                : "bg-paper border-border text-muted hover:text-ink hover:bg-slate-100"
+            }`}
+            title={lang === "hi" ? "कीबोर्ड शॉर्टकट दिखाएं/छुपाएं" : "Show/Hide Keyboard Shortcuts"}
           >
-            <span>Load All Expired Batches</span>
-            <kbd className="px-1 py-0.5 rounded text-[9px] font-mono bg-rose-200 text-rose-900">Alt+L</kbd>
+            ? Keys
           </button>
-        )}
+        </div>
       </div>
 
-      {/* 1. Header with Colorful Module Strip on Top */}
+      {/* 1. Compact Header with Colorful Module Strip on Top */}
       <div
-        className={`bg-surface border border-border border-t-4 ${accentColor} rounded-panel p-2 px-3.5 shadow-2xs flex items-center justify-between gap-3 flex-shrink-0`}
+        className={`bg-surface border border-border border-t-4 ${accentColor} rounded-panel py-1 px-3 shadow-2xs flex items-center justify-between gap-2.5 flex-shrink-0`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <div
-            className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${
+            className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 ${
               isSale ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800"
             }`}
           >
-            {isSale ? <DuotoneReceipt size={20} /> : <DuotoneTruck size={20} />}
+            {isSale ? <DuotoneReceipt size={17} /> : <DuotoneTruck size={17} />}
           </div>
           <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
             <h2 className="font-serif text-base sm:text-lg font-bold tracking-tight text-ink flex items-center gap-2 truncate">
@@ -1630,41 +1692,44 @@ export function TransactionView({
         </div>
       </div>
 
-      {/* Top 4-Rule Simple Keyboard Strip */}
-      <div className="bg-emerald-50/90 border border-emerald-200 text-slate-800 px-3 py-1.5 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium flex-shrink-0 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-          <span>
-            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Enter</kbd>{" "}
-            {lang === "hi" ? "अगला बॉक्स" : "Next Field"}
-          </span>
-          <span>
-            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Space</kbd>{" "}
-            {lang === "hi" ? "ON/OFF बदलें" : "Toggle ON/OFF"}
-          </span>
-          <span>
-            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">↑ ↓</kbd>{" "}
-            {lang === "hi" ? "लिस्ट ऊपर-नीचे" : "Move List"}
-          </span>
-          <span>
-            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">← →</kbd>{" "}
-            {lang === "hi" ? "पेमेंट मोड" : "Pay Mode"}
-          </span>
-          <span>
-            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">F12</kbd>{" "}
-            {lang === "hi" ? "बिल सेटिंग्स" : "Bill Settings"}
-          </span>
-          <span>
-            <kbd className="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Esc</kbd>{" "}
-            {lang === "hi" ? "बंद/वापस" : "Back"}
-          </span>
+      {/* Top 4-Rule Simple Keyboard Strip (Toggleable via ? Keys) */}
+      {showKeyHints && (
+        <div
+          data-testid="pos-key-hints-strip"
+          className="bg-emerald-50/90 border border-emerald-200 text-slate-800 px-2.5 py-1 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-medium flex-shrink-0"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+            <span>
+              <kbd className="px-1 py-0 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Enter</kbd>{" "}
+              {lang === "hi" ? "अगला बॉक्स" : "Next Field"}
+            </span>
+            <span>
+              <kbd className="px-1 py-0 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Space</kbd>{" "}
+              {lang === "hi" ? "ON/OFF बदलें" : "Toggle ON/OFF"}
+            </span>
+            <span>
+              <kbd className="px-1 py-0 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">↑ ↓</kbd>{" "}
+              {lang === "hi" ? "लिस्ट ऊपर-नीचे" : "Move List"}
+            </span>
+            <span>
+              <kbd className="px-1 py-0 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">← →</kbd>{" "}
+              {lang === "hi" ? "पेमेंट मोड" : "Pay Mode"}
+            </span>
+            <span>
+              <kbd className="px-1 py-0 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">F12</kbd>{" "}
+              {lang === "hi" ? "बिल सेटिंग्स" : "Bill Settings"}
+            </span>
+            <span>
+              <kbd className="px-1 py-0 bg-white border border-slate-300 rounded font-mono font-bold text-slate-900">Esc</kbd>{" "}
+              {lang === "hi" ? "बंद/वापस" : "Back"}
+            </span>
+          </div>
+          <div>
+            <kbd className="px-1 py-0 bg-emerald-700 rounded font-mono font-bold text-white">F10 / Ctrl+Enter</kbd>{" "}
+            {lang === "hi" ? "सेव व प्रिंट" : "Save & Print"}
+          </div>
         </div>
-        <div>
-          <kbd className="px-1.5 py-0.5 bg-emerald-700 rounded font-mono font-bold text-white">Ctrl+Enter</kbd>{" "}
-          {lang === "hi" ? "सेव व प्रिंट" : "Save & Print"}
-        </div>
-      </div>
-
-      <FeedbackBanner feedback={feedback} />
+      )}
 
       {/* Alteration Mode Banner */}
       {alteringInvoiceNo && (
@@ -1776,120 +1841,68 @@ export function TransactionView({
         </div>
       )}
 
-      {/* Post-Save Print Prompt */}
-      {lastSavedInvoiceNo && (
-        <div className="p-2 px-3 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0">
-          <div className="text-xs font-semibold text-emerald-950 truncate">
-            {t.dashboard.invoiceNo}: <span className="font-mono font-bold">{lastSavedInvoiceNo}</span> • बिल सुरक्षित हो चुका है।
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-testid="post-save-print-with-tax"
-              onClick={() => onPrintInvoice(lastSavedInvoiceNo, "with_tax")}
-              className="py-1 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors"
-              title="टैक्स इनवॉइस (GST विवरण सहित)"
-            >
-              <Printer size={14} />
-              <span>टैक्स सहित प्रिंट</span>
-            </button>
-            <button
-              type="button"
-              data-testid="post-save-print-without-tax"
-              onClick={() => onPrintInvoice(lastSavedInvoiceNo, "without_tax")}
-              className="py-1 px-3 bg-amber-700 hover:bg-amber-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors"
-              title="सरल खुदरा बिल (बिना टैक्स विवरण)"
-            >
-              <Printer size={14} />
-              <span>बिना टैक्स प्रिंट</span>
-            </button>
-            {isSale && (
-              <button
-                type="button"
-                data-testid="post-save-whatsapp-btn"
-                onClick={() => onPrintInvoice(lastSavedInvoiceNo, "with_tax", true)}
-                className="py-1 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-                title={lang === "hi" ? "ग्राहक को WhatsApp पर बिल भेजें" : "Send bill PDF on WhatsApp"}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2ZM12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 14.99 3.81 13.47 3.81 11.91C3.81 7.37 7.5 3.67 12.05 3.67ZM8.53 7.33C8.37 7.33 8.1 7.39 7.87 7.64C7.65 7.89 7 8.5 7 9.73C7 10.97 7.9 12.16 8.03 12.33C8.15 12.49 9.8 15.06 12.33 16.15C14.44 17.06 14.86 16.88 15.32 16.84C15.78 16.8 16.81 16.23 17.02 15.63C17.23 15.03 17.23 14.52 17.17 14.41C17.11 14.31 16.95 14.25 16.71 14.13C16.47 14.01 15.28 13.42 15.05 13.34C14.83 13.26 14.67 13.22 14.51 13.46C14.34 13.71 13.87 14.26 13.73 14.42C13.59 14.59 13.44 14.61 13.2 14.49C12.96 14.37 11.98 14.05 10.82 13.01C9.91 12.21 9.3 11.22 9.14 10.94C8.98 10.66 9.12 10.51 9.24 10.39C9.35 10.28 9.49 10.1 9.61 9.96C9.73 9.82 9.77 9.72 9.85 9.56C9.93 9.39 9.89 9.25 9.83 9.13C9.77 9.01 9.29 7.84 9.09 7.36C8.9 6.89 8.7 6.95 8.53 7.33Z" />
-                </svg>
-                <span>{lang === "hi" ? "WhatsApp पर भेजें" : "Send on WhatsApp"}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {hasOversell && (
-        <div className="bg-red-50 border border-red-200 text-red-800 p-2 px-3 rounded-xl text-xs font-bold flex items-center gap-2 flex-shrink-0">
-          <AlertCircle size={15} className="text-red-600 flex-shrink-0" />
-          <span>{t.salePurchase.stockError} ({oversoldItemName})</span>
-        </div>
-      )}
-
       {/* 2. Full-Width POS Workspace (100% Width Header + Item Table + Compact Bottom Summary Bar) */}
-      <form ref={formRef} onSubmit={handleInitiateSave} className="flex flex-col gap-2 flex-1 min-h-0 overflow-hidden">
+      <form ref={formRef} onSubmit={handleInitiateSave} className="flex flex-col gap-1.5 flex-1 min-h-0 overflow-hidden">
         {/* Full-Width Card: Party Selection + Item Table with Pagination */}
         <div
-          className="flex-1 flex flex-col justify-between bg-surface border border-border rounded-panel p-3 min-h-0 overflow-hidden shadow-2xs"
+          className="flex-1 flex flex-col justify-between bg-surface border border-border rounded-panel p-2 min-h-0 overflow-hidden shadow-2xs"
           data-scroll="true"
         >
-          {/* Top Row: Party Selection + Item Quick Search */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pb-2.5 border-b border-border/80 flex-shrink-0">
+          {/* Compact Single-Row Top Controls: Party Selection + Quick Actions */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pb-1.5 border-b border-border/80 flex-shrink-0 items-center">
             {/* Party Select (hidden for internal Expiry Write-Off) */}
             {!isExpiryWriteoff && (
-              <div className={isSale ? "sm:col-span-6" : isNoteMode ? "sm:col-span-4" : "sm:col-span-5"}>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-[11px] font-bold text-muted uppercase tracking-wider">
+              <div className={isSale ? "sm:col-span-7" : isNoteMode ? "sm:col-span-4" : "sm:col-span-5"}>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-bold text-muted uppercase tracking-wider whitespace-nowrap flex-shrink-0">
                     {isSupplierSide
                       ? lang === "hi"
-                        ? "सप्लायर (Supplier)"
+                        ? "सप्लायर"
                         : "Supplier"
                       : lang === "hi"
-                      ? "ग्राहक (Customer)"
+                      ? "ग्राहक"
                       : "Customer"}{" "}
                     *
                   </label>
+                  <div data-testid="transaction-party-select" className="flex-1 min-w-0">
+                    <SearchableSelect
+                      triggerId={`${type}-party-trigger`}
+                      acceptSelectedOnEnter={isSale || isCreditNote}
+                      options={partyOptions}
+                      value={partyId}
+                      onChange={(val) => {
+                        setPartyId(val);
+                        if (val) setImportedMissingParty(null);
+                      }}
+                      onBackspacePrev={() => document.getElementById(`${type}-godown-select`)?.focus()}
+                      onCreateNew={(typedName) => {
+                        setPartyModalInitialName(typedName);
+                        setIsPartyModalOpen(true);
+                      }}
+                      createNewLabel={(qText) =>
+                        lang === "hi"
+                          ? `+ नया जोड़ें "${qText}" (F3)`
+                          : `+ Create "${qText}" (F3)`
+                      }
+                      onEnterNext={() => {
+                        if (isPurchase) {
+                          document.getElementById("purchase-supplier-inv")?.focus();
+                        } else if (isNoteMode) {
+                          document.getElementById("return-original-bill-picker")?.focus();
+                        } else {
+                          document.getElementById(`${type}-row-item-0`)?.focus();
+                        }
+                      }}
+                      placeholder={t.salePurchase.partySelectPlaceholder}
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={() => setIsPartyModalOpen(true)}
-                    className="text-[11px] text-forest hover:underline font-bold"
+                    className="text-[11px] text-forest hover:underline font-bold whitespace-nowrap flex-shrink-0 cursor-pointer"
                   >
                     + {t.common.newParty} (F3)
                   </button>
-                </div>
-                <div data-testid="transaction-party-select">
-                  <SearchableSelect
-                    triggerId={`${type}-party-trigger`}
-                    acceptSelectedOnEnter={isSale || isCreditNote}
-                    options={partyOptions}
-                    value={partyId}
-                    onChange={(val) => {
-                      setPartyId(val);
-                      if (val) setImportedMissingParty(null);
-                    }}
-                    onBackspacePrev={() => document.getElementById(`${type}-godown-select`)?.focus()}
-                    onCreateNew={(typedName) => {
-                      setPartyModalInitialName(typedName);
-                      setIsPartyModalOpen(true);
-                    }}
-                    createNewLabel={(qText) =>
-                      lang === "hi"
-                        ? `+ नया जोड़ें "${qText}" (F3)`
-                        : `+ Create "${qText}" (F3)`
-                    }
-                    onEnterNext={() => {
-                      if (isPurchase) {
-                        document.getElementById("purchase-supplier-inv")?.focus();
-                      } else if (isNoteMode) {
-                        document.getElementById("return-original-bill-picker")?.focus();
-                      } else {
-                        document.getElementById(`${type}-row-item-0`)?.focus();
-                      }
-                    }}
-                    placeholder={t.salePurchase.partySelectPlaceholder}
-                  />
                 </div>
                 {!partyId && importedMissingParty && (
                   <div
@@ -2036,38 +2049,31 @@ export function TransactionView({
               </>
             )}
 
-            {/* Quick Toolbar Actions (No duplicate distracting search bar) */}
-            <div className={isSale ? "sm:col-span-6 flex items-end justify-end gap-2" : "sm:col-span-12 flex items-center justify-between pt-1"}>
-              <span className="text-[11px] text-muted hidden sm:inline">
-                {lang === "hi"
-                  ? "⚡ तेज़ एंट्री: नीचे टेबल में सीधे नाम लिखें और Enter से अगली लाइन पर जाएँ"
-                  : "⚡ Fast Entry: Type item directly in table below & press Enter to advance"}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid="transaction-new-item-btn"
-                  onClick={() => setIsItemModalOpen(true)}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs text-emerald-800 font-bold flex items-center gap-1 cursor-pointer"
-                  title={lang === "hi" ? "नया सामान जोड़ें (F2)" : "Add New Item (F2)"}
-                >
-                  <Plus size={13} />
-                  <span>{lang === "hi" ? "नया सामान (F2)" : "New Item (F2)"}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="transaction-add-line-btn"
-                  onClick={() => addLine()}
-                  className="px-2.5 py-1.5 rounded-lg bg-paper hover:bg-slate-100 border border-border text-xs text-ink font-semibold cursor-pointer"
-                >
-                  + {lang === "hi" ? "खाली लाइन" : "Add Row"}
-                </button>
-              </div>
+            {/* Quick Toolbar Actions (Compact inline buttons) */}
+            <div className={isSale ? "sm:col-span-5 flex items-center justify-end gap-2" : "sm:col-span-12 flex items-center justify-end gap-2"}>
+              <button
+                type="button"
+                data-testid="transaction-new-item-btn"
+                onClick={() => setIsItemModalOpen(true)}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs text-emerald-800 font-bold flex items-center gap-1 cursor-pointer"
+                title={lang === "hi" ? "नया सामान जोड़ें (F2)" : "Add New Item (F2)"}
+              >
+                <Plus size={13} />
+                <span>{lang === "hi" ? "नया सामान (F2)" : "New Item (F2)"}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="transaction-add-line-btn"
+                onClick={() => addLine()}
+                className="px-2.5 py-1.5 rounded-lg bg-paper hover:bg-slate-100 border border-border text-xs text-ink font-semibold cursor-pointer"
+              >
+                + {lang === "hi" ? "खाली लाइन" : "Add Row"}
+              </button>
             </div>
           </div>
 
-          {/* Spreadsheet Item Grid: Crisp 1px Borders, Zero Wasted Space */}
-          <div className="flex-1 min-h-0 overflow-y-auto my-1.5 border border-slate-300 rounded-lg bg-white" data-scroll="true">
+          {/* Spreadsheet Item Grid: Crisp 1px Borders, Minimum 5-6 Visible Rows */}
+          <div className="flex-1 min-h-[260px] overflow-y-auto my-1 border border-slate-300 rounded-lg bg-white" data-scroll="true">
             <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-slate-100/90 sticky top-0 border-b border-slate-300 text-slate-700 font-bold z-10">
                 <tr className="divide-x divide-slate-300">
@@ -2480,18 +2486,9 @@ export function TransactionView({
             </table>
           </div>
 
-          {/* Table Bottom: Add Line + Pagination if lines > 5 */}
-          <div className="flex items-center justify-between pt-1 border-t border-border/80 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => addLine()}
-              className="text-xs font-bold text-forest hover:text-emerald-800 flex items-center gap-1 py-1"
-            >
-              <Plus size={15} />
-              <span>+ {t.salePurchase.addItemBtn}</span>
-            </button>
-
-            {lines.length > LINES_PER_PAGE && (
+          {/* Table Bottom: Pagination only when lines > LINES_PER_PAGE */}
+          {lines.length > LINES_PER_PAGE && (
+            <div className="flex items-center justify-end pt-1 border-t border-border/80 flex-shrink-0">
               <Pagination
                 currentPage={linesPage}
                 totalItems={lines.length}
@@ -2500,8 +2497,8 @@ export function TransactionView({
                 lang={lang}
                 compact
               />
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Compact Bottom Summary Bar (Full-Width) */}
@@ -2536,6 +2533,38 @@ export function TransactionView({
                   </div>
                 )}
               </>
+            )}
+
+            {lastSavedInvoiceNo && (
+              <div
+                data-testid="last-saved-invoice-chip"
+                className="flex items-center gap-1.5 pl-2.5 border-l border-border bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 text-[11px]"
+              >
+                <span className="text-emerald-900 font-semibold">
+                  Last: <span className="font-mono font-bold">{lastSavedInvoiceNo}</span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="post-save-print-with-tax"
+                  onClick={() => onPrintInvoice(lastSavedInvoiceNo, "with_tax")}
+                  className="px-1.5 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded font-bold flex items-center gap-1 cursor-pointer"
+                  title="Print Bill"
+                >
+                  <Printer size={11} />
+                  <span>Print</span>
+                </button>
+                {isSale && (
+                  <button
+                    type="button"
+                    data-testid="post-save-whatsapp-btn"
+                    onClick={() => onPrintInvoice(lastSavedInvoiceNo, "with_tax", true)}
+                    className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold cursor-pointer"
+                    title={lang === "hi" ? "WhatsApp पर भेजें" : "Send on WhatsApp"}
+                  >
+                    WhatsApp
+                  </button>
+                )}
+              </div>
             )}
 
             {(discountConfig.enableSchemeDiscount || discountConfig.enableTradeOfferDiscount) && !isExpiryWriteoff && (

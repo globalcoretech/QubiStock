@@ -122,10 +122,8 @@ export function PrintInvoiceModal({
     }
   }, [rawDetails, taxMode, isDuplicate, selectedFormat, settings, lang]);
 
-  if (!isOpen) return null;
-
   // Single source of truth calculation for both modes
-  const billPair = rawDetails ? calculateBill(rawDetails, settings) : null;
+  const billPair = isOpen && rawDetails ? calculateBill(rawDetails, settings) : null;
   const withGstGrandTotal = billPair?.withGst.totals.grandTotal ?? 0;
   const withoutGstGrandTotal = billPair?.withoutGst.totals.grandTotal ?? 0;
 
@@ -259,6 +257,72 @@ export function PrintInvoiceModal({
     }
   };
 
+  // Keyboard shortcuts for mouse-free printing when modal is open
+  useEffect(() => {
+    if (!isOpen || showWhatsAppModal) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      const inputType = (target as HTMLInputElement | null)?.type?.toLowerCase();
+      const isTextInput =
+        (tag === "INPUT" && !["checkbox", "radio", "button", "submit"].includes(inputType || "")) ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(target?.isContentEditable);
+
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+
+      if (isTextInput) return;
+
+      if (e.key === "1") {
+        e.preventDefault();
+        setSelectedFormat("A4");
+      } else if (e.key === "2") {
+        e.preventDefault();
+        setSelectedFormat("A5");
+      } else if (e.key === "3") {
+        e.preventDefault();
+        setSelectedFormat("A6");
+      } else if (e.key === "4") {
+        e.preventDefault();
+        setSelectedFormat("thermal_80");
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        setTaxMode((prev) => (prev === "with_tax" ? "without_tax" : "with_tax"));
+      } else if (e.key === "d" || e.key === "D") {
+        e.preventDefault();
+        setIsDuplicate((prev) => !prev);
+      } else if (e.key === "p" || e.key === "P") {
+        if (!loading && billData && !printing) {
+          e.preventDefault();
+          handleFallbackPdf();
+        }
+      } else if (e.key === "w" || e.key === "W") {
+        if (!loading && billData && !printing) {
+          e.preventDefault();
+          setShowWhatsAppModal(true);
+        }
+      } else if (e.key === "Enter" || e.key === "F10") {
+        if (!loading && billData && !printing) {
+          e.preventDefault();
+          e.stopPropagation();
+          handlePrint();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [isOpen, showWhatsAppModal, loading, billData, printing, selectedFormat, taxMode, isDuplicate]);
+
+  if (!isOpen) return null;
+
   return createPortal(
     <div
       data-testid="print-invoice-modal"
@@ -281,25 +345,6 @@ export function PrintInvoiceModal({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Paper Size Selector */}
-            <div className="flex items-center bg-white p-0.5 rounded-lg border border-slate-300">
-              {(["A4", "A5", "A6"] as BillFormat[]).map((fmt) => (
-                <button
-                  key={fmt}
-                  type="button"
-                  data-testid={`modal-format-btn-${fmt}`}
-                  onClick={() => setSelectedFormat(fmt)}
-                  className={`px-2 py-1 rounded text-xs font-bold transition-all ${
-                    selectedFormat === fmt
-                      ? "bg-slate-800 text-white shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {fmt}
-                </button>
-              ))}
-            </div>
-
             {/* Duplicate mark toggle */}
             <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer bg-white px-2.5 py-1.5 rounded-lg border border-slate-300 shadow-2xs">
               <input
@@ -309,18 +354,25 @@ export function PrintInvoiceModal({
                 className="rounded text-forest focus:ring-forest cursor-pointer"
               />
               <span>डुप्लीकेट</span>
+              <kbd className="text-[10px] font-mono px-1 rounded bg-slate-100 text-slate-500 border border-slate-200">
+                D
+              </kbd>
             </label>
 
             {/* Direct PDF Fallback Button */}
             <button
               type="button"
+              data-testid="print-pdf-btn"
               onClick={() => handleFallbackPdf()}
               disabled={loading || !billData || printing}
               className="btn-secondary text-xs py-1.5 px-2.5 flex items-center gap-1"
-              title="सिस्टम डायलॉग / PDF सेव करें"
+              title="सिस्टम डायलॉग / PDF सेव करें [P]"
             >
               <FileText size={14} />
               <span>PDF</span>
+              <kbd className="text-[10px] font-mono px-1 rounded bg-slate-100 text-slate-500 border border-slate-200">
+                P
+              </kbd>
             </button>
 
             {/* WhatsApp Share Button */}
@@ -330,12 +382,15 @@ export function PrintInvoiceModal({
               onClick={() => setShowWhatsAppModal(true)}
               disabled={loading || !billData || printing}
               className="text-xs py-1.5 px-3 flex items-center gap-1.5 rounded-lg font-bold shadow-sm bg-emerald-600 hover:bg-emerald-700 text-white transition-all cursor-pointer ring-2 ring-emerald-400/40 disabled:opacity-50"
-              title="ग्राहक को WhatsApp पर बिल PDF भेजें"
+              title="ग्राहक को WhatsApp पर बिल PDF भेजें [W]"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2ZM12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 14.99 3.81 13.47 3.81 11.91C3.81 7.37 7.5 3.67 12.05 3.67ZM8.53 7.33C8.37 7.33 8.1 7.39 7.87 7.64C7.65 7.89 7 8.5 7 9.73C7 10.97 7.9 12.16 8.03 12.33C8.15 12.49 9.8 15.06 12.33 16.15C14.44 17.06 14.86 16.88 15.32 16.84C15.78 16.8 16.81 16.23 17.02 15.63C17.23 15.03 17.23 14.52 17.17 14.41C17.11 14.31 16.95 14.25 16.71 14.13C16.47 14.01 15.28 13.42 15.05 13.34C14.83 13.26 14.67 13.22 14.51 13.46C14.34 13.71 13.87 14.26 13.73 14.42C13.59 14.59 13.44 14.61 13.2 14.49C12.96 14.37 11.98 14.05 10.82 13.01C9.91 12.21 9.3 11.22 9.14 10.94C8.98 10.66 9.12 10.51 9.24 10.39C9.35 10.28 9.49 10.1 9.61 9.96C9.73 9.82 9.77 9.72 9.85 9.56C9.93 9.39 9.89 9.25 9.83 9.13C9.77 9.01 9.29 7.84 9.09 7.36C8.9 6.89 8.7 6.95 8.53 7.33Z" />
               </svg>
               <span>WhatsApp</span>
+              <kbd className="text-[10px] font-mono px-1 rounded bg-white/20 text-white">
+                W
+              </kbd>
             </button>
 
             {/* Main Print Button */}
@@ -349,7 +404,7 @@ export function PrintInvoiceModal({
                   ? "bg-emerald-700 hover:bg-emerald-800 text-white ring-2 ring-emerald-400/50"
                   : "bg-amber-700 hover:bg-amber-800 text-white ring-2 ring-amber-400/50"
               }`}
-              title="वर्तमान चयनित मोड में प्रिंट करें"
+              title="वर्तमान चयनित मोड में प्रिंट करें [Enter]"
             >
               <Printer size={14} />
               <span>
@@ -359,6 +414,9 @@ export function PrintInvoiceModal({
                   ? "टैक्स सहित प्रिंट (Print With GST)"
                   : "बिना टैक्स प्रिंट (Print Without GST)"}
               </span>
+              <kbd className="text-[10px] font-mono px-1 rounded bg-white/20 text-white">
+                Enter
+              </kbd>
             </button>
 
             {/* Close Button */}
@@ -366,9 +424,13 @@ export function PrintInvoiceModal({
               type="button"
               data-testid="print-modal-close-btn"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors hover:bg-slate-200"
+              title="Close [Esc]"
+              className="px-2 py-1.5 text-slate-500 hover:text-slate-700 rounded-lg transition-colors hover:bg-slate-200 flex items-center gap-1"
             >
-              <X size={18} />
+              <X size={16} />
+              <kbd className="text-[10px] font-mono px-1 rounded bg-white text-slate-500 border border-slate-300">
+                Esc
+              </kbd>
             </button>
           </div>
         </div>

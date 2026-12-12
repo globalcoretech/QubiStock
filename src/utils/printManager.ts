@@ -46,6 +46,8 @@ export function applyPrintPageStyles(
     sizeCss = "size: A5 portrait; margin: 6mm;";
   } else if (paperSize === "A6") {
     sizeCss = "size: 105mm 148mm; margin: 4mm;";
+  } else if (paperSize === "thermal_80") {
+    sizeCss = "size: 80mm auto; margin: 2mm;";
   }
 
   styleEl.textContent = `

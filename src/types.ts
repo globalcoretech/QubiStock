@@ -16,7 +16,7 @@ export type View =
   | "PrinterSetup"
   | "Backup";
 
-export type BillFormat = "A4" | "A5" | "A6";
+export type BillFormat = "A4" | "A5" | "A6" | "thermal_80";
 export type BillType = "TAX INVOICE" | "BILL OF SUPPLY" | "CASH MEMO" | "CREDIT NOTE" | "DEBIT NOTE";
 export type BillLanguage = "hi" | "en" | "both";
 
@@ -26,6 +26,12 @@ export interface BillVisibleColumns {
   discount: boolean;
   gstRate: boolean;
   taxable: boolean;
+  batchNo?: boolean;
+  expiry?: boolean;
+  shopLogo?: boolean;
+  signature?: boolean;
+  upiQr?: boolean;
+  bankDetails?: boolean;
 }
 
 export interface AppSettings {
@@ -76,6 +82,12 @@ export const DEFAULT_VISIBLE_COLUMNS: BillVisibleColumns = {
   discount: true,
   gstRate: true,
   taxable: true,
+  batchNo: true,
+  expiry: true,
+  shopLogo: true,
+  signature: true,
+  upiQr: true,
+  bankDetails: true,
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {

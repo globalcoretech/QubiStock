@@ -145,6 +145,8 @@ export function buildPrintableBillHtml(
     pageCss = "size: A5 portrait; margin: 5mm;";
   } else if (paperSize === "A6") {
     pageCss = "size: 105mm 148mm; margin: 4mm;";
+  } else if (paperSize === "thermal_80") {
+    pageCss = "size: 80mm auto; margin: 2mm;";
   }
 
   const bodyHtml = billEl ? billEl.outerHTML : "";

@@ -1,4 +1,4 @@
-import { BillLineItem } from "../types";
+import { BillFormat, BillLineItem } from "../types";
 
 export interface PageChunk<T> {
   items: T[];
@@ -9,8 +9,11 @@ export interface PageChunk<T> {
 
 export function chunkBillLines(
   lines: BillLineItem[],
-  format: "A4" | "A5" | "A6"
+  format: BillFormat
 ): PageChunk<BillLineItem>[] {
+  if (format === "thermal_80") {
+    return [{ items: lines, pageIndex: 0, totalPages: 1, startIndex: 0 }];
+  }
   if (format === "A4") {
     if (lines.length <= 14) {
       return [{ items: lines, pageIndex: 0, totalPages: 1, startIndex: 0 }];

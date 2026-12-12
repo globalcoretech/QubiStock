@@ -16,6 +16,7 @@ export const BillA6: React.FC<BillA6Props> = ({
   isPrintPreview = false,
 }) => {
   const { shop, party, invoice, lines, totals, customization } = bill;
+  const cols = customization?.visibleColumns;
   const isWithoutTax =
     customization?.hideTaxDetails ||
     customization?.taxMode === "without_tax" ||
@@ -124,11 +125,11 @@ export const BillA6: React.FC<BillA6Props> = ({
                     >
                       <div className="w-1/2 font-sans font-bold text-slate-900 break-words pr-1">
                         <div>{itemIndex}. {item.name}</div>
-                        {(item.batchNo || item.expiry) && (
+                        {((cols?.batchNo !== false && item.batchNo) || (cols?.expiry !== false && item.expiry)) && (
                           <div className="text-[7px] font-mono font-normal text-slate-500">
-                            {item.batchNo ? `B:${item.batchNo}` : ""}
-                            {item.batchNo && item.expiry ? " " : ""}
-                            {item.expiry ? `E:${item.expiry}` : ""}
+                            {cols?.batchNo !== false && item.batchNo ? `B:${item.batchNo}` : ""}
+                            {cols?.batchNo !== false && item.batchNo && cols?.expiry !== false && item.expiry ? " " : ""}
+                            {cols?.expiry !== false && item.expiry ? `E:${item.expiry}` : ""}
                           </div>
                         )}
                       </div>
@@ -209,7 +210,7 @@ export const BillA6: React.FC<BillA6Props> = ({
 
                 {/* UPI QR & Footer */}
                 <div className="pt-1 text-center space-y-1">
-                  {displayQr && (
+                  {cols?.upiQr !== false && displayQr && (
                     <div className="flex flex-col items-center justify-center">
                       <img
                         src={displayQr}

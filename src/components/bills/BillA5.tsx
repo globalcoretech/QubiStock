@@ -74,16 +74,18 @@ export const BillA5: React.FC<BillA5Props> = ({
             <div className="border border-slate-900 rounded-t p-2 bg-slate-50/60">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-start gap-2 flex-1 min-w-0">
-                  {shop.logoData || shop.logoUrl ? (
-                    <img
-                      src={shop.logoData || shop.logoUrl}
-                      alt="Logo"
-                      className="w-10 h-10 object-contain rounded border border-slate-200 bg-white"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded bg-emerald-800 text-amber-300 flex items-center justify-center font-serif text-base font-bold flex-shrink-0">
-                      श्री
-                    </div>
+                  {cols.shopLogo !== false && (
+                    shop.logoData || shop.logoUrl ? (
+                      <img
+                        src={shop.logoData || shop.logoUrl}
+                        alt="Logo"
+                        className="w-10 h-10 object-contain rounded border border-slate-200 bg-white"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded bg-emerald-800 text-amber-300 flex items-center justify-center font-serif text-base font-bold flex-shrink-0">
+                        श्री
+                      </div>
+                    )
                   )}
                   <div className="min-w-0">
                     <h1 className="text-base font-serif font-black tracking-tight text-slate-900 leading-none">
@@ -196,11 +198,11 @@ export const BillA5: React.FC<BillA5Props> = ({
                         <td className="py-0.5 px-1 border-r border-slate-200 text-center font-mono">{itemSr}</td>
                         <td className="py-0.5 px-1.5 border-r border-slate-200 font-semibold break-words max-w-[150px]">
                           <div>{item.name}</div>
-                          {(item.batchNo || item.expiry) && (
+                          {((cols.batchNo !== false && item.batchNo) || (cols.expiry !== false && item.expiry)) && (
                             <div className="text-[8px] font-mono font-normal text-slate-500 leading-tight">
-                              {item.batchNo ? `B: ${item.batchNo}` : ""}
-                              {item.batchNo && item.expiry ? " | " : ""}
-                              {item.expiry ? `Exp: ${item.expiry}` : ""}
+                              {cols.batchNo !== false && item.batchNo ? `B: ${item.batchNo}` : ""}
+                              {cols.batchNo !== false && item.batchNo && cols.expiry !== false && item.expiry ? " | " : ""}
+                              {cols.expiry !== false && item.expiry ? `Exp: ${item.expiry}` : ""}
                             </div>
                           )}
                         </td>
@@ -330,23 +332,27 @@ export const BillA5: React.FC<BillA5Props> = ({
                 {/* Footer: Bank Info & Signature */}
                 <div className="border-x border-b border-slate-900 rounded-b p-2 bg-slate-50 grid grid-cols-12 gap-2 text-[9px] items-center">
                   <div className="col-span-8 flex items-center gap-2">
-                    {displayQr && (
+                    {cols.upiQr !== false && displayQr && (
                       <img src={displayQr} alt="QR" className="w-12 h-12 object-contain border border-slate-300 rounded p-0.5 bg-white flex-shrink-0" />
                     )}
-                    <div className="min-w-0">
-                      <div><strong>बैंक / Bank:</strong> {shop.bankName}</div>
-                      <div><strong>खाता / A/c:</strong> <span className="font-mono font-bold">{shop.bankAccountNo}</span></div>
-                      <div><strong>IFSC:</strong> <span className="font-mono">{shop.bankIfsc}</span> • {shop.bankBranch}</div>
-                      {shop.upiId && <div><strong>UPI ID:</strong> <span className="font-mono text-emerald-800">{shop.upiId}</span></div>}
-                    </div>
+                    {cols.bankDetails !== false && (
+                      <div className="min-w-0">
+                        <div><strong>बैंक / Bank:</strong> {shop.bankName}</div>
+                        <div><strong>खाता / A/c:</strong> <span className="font-mono font-bold">{shop.bankAccountNo}</span></div>
+                        <div><strong>IFSC:</strong> <span className="font-mono">{shop.bankIfsc}</span> • {shop.bankBranch}</div>
+                        {shop.upiId && <div><strong>UPI ID:</strong> <span className="font-mono text-emerald-800">{shop.upiId}</span></div>}
+                      </div>
+                    )}
                   </div>
-                  <div className="col-span-4 border-l border-slate-300 pl-2 text-right">
-                    <div className="text-[8.5px] text-slate-600">कृते / For {shop.name}</div>
-                    <div className="h-6"></div>
-                    <div className="border-t border-slate-400 pt-0.5 text-[8.5px] font-bold text-slate-800">
-                      {shop.signatureText || "हस्ताक्षर / Auth. Signatory"}
+                  {cols.signature !== false && (
+                    <div className="col-span-4 border-l border-slate-300 pl-2 text-right">
+                      <div className="text-[8.5px] text-slate-600">कृते / For {shop.name}</div>
+                      <div className="h-6"></div>
+                      <div className="border-t border-slate-400 pt-0.5 text-[8.5px] font-bold text-slate-800">
+                        {shop.signatureText || "हस्ताक्षर / Auth. Signatory"}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
                 {isWithoutTax && (
                   <div className="mt-1 text-center text-[9px] font-semibold text-slate-500">

@@ -200,6 +200,8 @@ export function SettingsView({
         lines: [
           {
             item_name: "यूरिया 45kg (नीम लेपित)",
+            batch_no: "UR-2601",
+            expiry: "2028-03-31",
             qty: 10000, // 10 बोरी
             unit: "बोरी",
             rate: 26650, // ₹266.50
@@ -209,6 +211,8 @@ export function SettingsView({
           },
           {
             item_name: "डीएपी 18:46:0 इफको (50kg)",
+            batch_no: "DP-2604",
+            expiry: "2028-06-30",
             qty: 5000, // 5 बोरी
             unit: "बोरी",
             rate: 135000, // ₹1350
@@ -218,6 +222,8 @@ export function SettingsView({
           },
           {
             item_name: "क्लोरोपाइरीफॉस 20% EC (1L)",
+            batch_no: "CP-2509",
+            expiry: "2027-09-30",
             qty: 2000, // 2 L
             unit: "लीटर",
             rate: 46750, // ₹467.50
@@ -380,7 +386,7 @@ export function SettingsView({
                         डिफ़ॉल्ट साइज (Default Size) *
                       </label>
                       <div className="flex rounded-lg border border-border bg-paper p-0.5">
-                        {(["A4", "A5", "A6"] as BillFormat[]).map((fmt) => (
+                        {(["A4", "A5", "A6", "thermal_80"] as BillFormat[]).map((fmt) => (
                           <button
                             key={fmt}
                             type="button"
@@ -394,7 +400,7 @@ export function SettingsView({
                                 : "text-muted hover:text-ink"
                             }`}
                           >
-                            {fmt}
+                            {fmt === "thermal_80" ? "80mm Thermal" : fmt}
                           </button>
                         ))}
                       </div>
@@ -577,6 +583,20 @@ export function SettingsView({
                     />
                   </div>
 
+                  <div>
+                    <label className="block font-bold text-muted mb-1 text-[11px]">
+                      कस्टम फ़ुटर संदेश (Custom Footer Note)
+                    </label>
+                    <input
+                      className="w-full px-2.5 py-1.5 border border-border rounded-lg bg-surface text-xs font-semibold focus:ring-1 focus:ring-forest outline-none"
+                      value={formData.footerNote || ""}
+                      placeholder="Thank you! Visit again / धन्यवाद, फिर पधारें!"
+                      onChange={(e) =>
+                        setFormData({ ...formData, footerNote: e.target.value })
+                      }
+                    />
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div>
                       <label className="block font-bold text-muted mb-1 text-[11px]">
@@ -608,15 +628,21 @@ export function SettingsView({
                   {/* Columns ON / OFF */}
                   <div className="pt-2 border-t border-border">
                     <label className="block font-bold text-muted mb-1.5 text-[11px] uppercase tracking-wider">
-                      बिल तालिका में कॉलम ऑन/ऑफ (Toggle Columns)
+                      बिल तालिका व तत्व ऑन/ऑफ (Toggle Columns & Elements)
                     </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                       {[
+                        { key: "batchNo", label: "बैच नं. (Batch No)" },
+                        { key: "expiry", label: "एक्सपायरी (Expiry)" },
                         { key: "hsn", label: "HSN कोड" },
                         { key: "unit", label: "इकाई (Unit)" },
-                        { key: "discount", label: "छूट (Discount)" },
-                        { key: "gstRate", label: "GST %" },
+                        { key: "discount", label: "छूट (Discount %)" },
+                        { key: "gstRate", label: "GST विवरण (GST)" },
                         { key: "taxable", label: "कर योग्य (Taxable)" },
+                        { key: "shopLogo", label: "दुकान लोगो (Logo)" },
+                        { key: "signature", label: "हस्ताक्षर (Signature)" },
+                        { key: "upiQr", label: "UPI QR कोड" },
+                        { key: "bankDetails", label: "बैंक विवरण (Bank)" },
                       ].map((c) => {
                         const isChecked = formData.visibleColumns?.[c.key as keyof BillVisibleColumns] ?? true;
                         return (
@@ -668,7 +694,7 @@ export function SettingsView({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  {(["A4", "A5", "A6"] as BillFormat[]).map((fmt) => (
+                  {(["A4", "A5", "A6", "thermal_80"] as BillFormat[]).map((fmt) => (
                     <button
                       key={fmt}
                       type="button"
@@ -680,7 +706,7 @@ export function SettingsView({
                           : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-300"
                       }`}
                     >
-                      {fmt}
+                      {fmt === "thermal_80" ? "80mm Thermal" : fmt}
                     </button>
                   ))}
                   <button

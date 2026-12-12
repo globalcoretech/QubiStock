@@ -175,6 +175,16 @@ pub fn print_bill_impl(req: PrintBillRequest) -> Result<PrintBillResponse, Strin
     // 3. Silent print beta mode using documented Chromium --kiosk-printing
     // Note: --kiosk-printing sends directly to the OS default printer without dialog.
     let paper_size = req.paper_size.unwrap_or_else(|| "A4".to_string());
+    let page_css_size = if paper_size == "thermal_80" {
+        "80mm auto"
+    } else {
+        paper_size.as_str()
+    };
+    let page_margin = if paper_size == "thermal_80" {
+        "2mm"
+    } else {
+        "5mm"
+    };
     let offset_x = req.offset_x_mm.unwrap_or(0.0);
     let offset_y = req.offset_y_mm.unwrap_or(0.0);
 
@@ -188,7 +198,7 @@ pub fn print_bill_impl(req: PrintBillRequest) -> Result<PrintBillResponse, Strin
 <style>
 @page {{
   size: {};
-  margin: 5mm;
+  margin: {};
 }}
 body {{
   font-family: Arial, sans-serif;
@@ -209,7 +219,8 @@ h2 {{ color: #166534; }}
 </body>
 </html>"#,
             req.title.as_deref().unwrap_or("Krishi Kendra Bill"),
-            paper_size,
+            page_css_size,
+            page_margin,
             offset_x,
             offset_y,
             default_printer_name,
