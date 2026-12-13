@@ -874,6 +874,49 @@ export function setupDemoMocks() {
       case "get_invoice_for_return_cmd":
         return null;
 
+      case "get_license_status_cmd":
+        return {
+          status: "active",
+          machine_code: "QS-DEMO-1234-5678",
+          shop_name: DEMO_SETTINGS.shopName || "QubiStock Demo Store",
+          plan: "single_pc",
+          license_id: "LIC-DEMO-0001",
+          issued_at: "2026-01-01",
+          amc_expires_at: "2027-12-31",
+          license_expires_at: null,
+          updates_allowed: true,
+          trial_days_used: 0,
+          trial_days_remaining: 7,
+          trial_invoices_created: 0,
+          trial_invoices_remaining: 25,
+          clock_tampered: false,
+          message: "Licensed (Demo Mode).",
+        };
+
+      case "activate_license_cmd": {
+        const tok = String(payload?.token || "").trim();
+        if (!tok.startsWith("QSL1.")) {
+          throw new Error("Invalid license key format (expected QSL1.<payload>.<sig>).");
+        }
+        return {
+          status: "active",
+          machine_code: "QS-DEMO-1234-5678",
+          shop_name: DEMO_SETTINGS.shopName || "QubiStock Demo Store",
+          plan: "single_pc",
+          license_id: "LIC-DEMO-0001",
+          issued_at: "2026-01-01",
+          amc_expires_at: "2027-12-31",
+          license_expires_at: null,
+          updates_allowed: true,
+          trial_days_used: 0,
+          trial_days_remaining: 7,
+          trial_invoices_created: 0,
+          trial_invoices_remaining: 25,
+          clock_tampered: false,
+          message: "License activated successfully!",
+        };
+      }
+
       default:
         console.warn(`[mockInvoke] Unhandled command: ${cmd}`, payload);
         return null;

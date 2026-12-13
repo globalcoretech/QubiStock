@@ -8,6 +8,7 @@ interface UpdateNotificationModalProps {
   notes?: string;
   date?: string;
   onClose: () => void;
+  onOpenActivation?: () => void;
   lang?: "hi" | "en";
 }
 
@@ -17,6 +18,7 @@ export const UpdateNotificationModal: React.FC<UpdateNotificationModalProps> = (
   notes,
   date,
   onClose,
+  onOpenActivation,
   lang = "hi",
 }) => {
   const [isUpdating, setIsUpdating] = useState(false);
@@ -128,9 +130,24 @@ export const UpdateNotificationModal: React.FC<UpdateNotificationModalProps> = (
 
           {/* Error Message if any */}
           {error && (
-            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-800 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
-              <span>{error}</span>
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-800 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              {onOpenActivation && error.toLowerCase().includes("amc") && (
+                <button
+                  type="button"
+                  data-testid="amc-open-activation-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenActivation();
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  {lang === "hi" ? "AMC नवीनीकरण कुंजी दर्ज करें" : "Enter AMC Renewal Key"}
+                </button>
+              )}
             </div>
           )}
 

@@ -21,6 +21,7 @@ export interface UpdateNotificationBannerProps {
   date?: string;
   onClose: () => void;
   onSnoozed?: (minutes: number) => void;
+  onOpenActivation?: () => void;
   lang?: "hi" | "en";
 }
 
@@ -31,6 +32,7 @@ export const UpdateNotificationBanner: React.FC<UpdateNotificationBannerProps> =
   date,
   onClose,
   onSnoozed,
+  onOpenActivation,
   lang = "hi",
 }) => {
   const [isUpdating, setIsUpdating] = useState(false);
@@ -244,9 +246,24 @@ export const UpdateNotificationBanner: React.FC<UpdateNotificationBannerProps> =
 
         {/* Error message if any */}
         {error && (
-          <div className="mt-2.5 p-2 rounded-lg bg-rose-950/80 border border-rose-500/40 text-rose-200 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
-            <span>{error}</span>
+          <div className="mt-2.5 p-2 rounded-lg bg-rose-950/80 border border-rose-500/40 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+              <span>{error}</span>
+            </div>
+            {onOpenActivation && error.toLowerCase().includes("amc") && (
+              <button
+                type="button"
+                data-testid="banner-amc-open-activation-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenActivation();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+              >
+                {lang === "hi" ? "AMC कुंजी दर्ज करें" : "Enter AMC Renewal Key"}
+              </button>
+            )}
           </div>
         )}
       </div>

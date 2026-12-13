@@ -13,6 +13,7 @@ mod commands;
 mod printer;
 pub mod backup;
 pub mod whatsapp;
+pub mod license;
 
 #[cfg(test)]
 mod tests;
@@ -231,7 +232,9 @@ fn main() {
             commands::get_daybook_pos_vouchers_cmd,
             commands::get_expiry_writeoff_report_cmd,
             commands::get_returnable_invoices_cmd,
-            commands::get_invoice_for_return_cmd
+            commands::get_invoice_for_return_cmd,
+            commands::get_license_status_cmd,
+            commands::activate_license_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

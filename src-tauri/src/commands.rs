@@ -6866,6 +6866,26 @@ pub fn get_invoice_for_return_cmd(
     get_invoice_for_return_inner(&conn, &invoice_no, &return_type)
 }
 
+#[command]
+pub fn get_license_status_cmd(app: AppHandle) -> Result<crate::license::LicenseStatus, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_license_status_cmd")?;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let machine_code = crate::license::get_machine_code();
+    let vk = crate::license::default_verifying_key()?;
+    crate::license::get_license_status_inner(&conn, &today, &machine_code, &vk)
+}
+
+#[command]
+pub fn activate_license_cmd(app: AppHandle, token: String) -> Result<crate::license::LicenseStatus, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "activate_license_cmd")?;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let machine_code = crate::license::get_machine_code();
+    let vk = crate::license::default_verifying_key()?;
+    crate::license::activate_license_inner(&conn, &token, &today, &machine_code, &vk)
+}
+
 
 
 

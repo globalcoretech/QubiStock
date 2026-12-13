@@ -1,6 +1,14 @@
 import { check, Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { invoke } from "@tauri-apps/api/core";
+import type { LicenseStatus } from "../types";
+
+export class AmcExpiredError extends Error {
+  constructor(message = "AMC Renewal Required for Updates") {
+    super(message);
+    this.name = "AmcExpiredError";
+  }
+}
 
 export interface UpdateStatus {
   isChecking: boolean;
@@ -72,6 +80,22 @@ export async function checkForUpdates(): Promise<{
 export async function installUpdate(
   onProgress?: (percent: number, statusText: string) => void
 ): Promise<void> {
+  // 0. AMC Update Gate: block update download/install if AMC expired
+  try {
+    const licStatus = await invoke<LicenseStatus | null>("get_license_status_cmd");
+    if (licStatus && licStatus.updates_allowed === false) {
+      const expText = licStatus.amc_expires_at
+        ? ` (AMC expired on ${licStatus.amc_expires_at})`
+        : "";
+      throw new AmcExpiredError(`AMC Renewal Required for Updates${expText}`);
+    }
+  } catch (err) {
+    if (err instanceof AmcExpiredError) {
+      throw err;
+    }
+    // If get_license_status_cmd is unavailable in mock/non-Tauri test, continue
+  }
+
   if (!activeUpdateInstance) {
     throw new Error("No update instance ready for download");
   }

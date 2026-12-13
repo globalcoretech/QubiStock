@@ -4,6 +4,7 @@ version = "0.1.17"
 description = "Krishi Kendra Inventory Management"
 authors = ["you"]
 edition = "2021"
+default-run = "krishi-kendra-inventory"
 
 [build-dependencies]
 tauri-build = { version = "2.0.0", features = [] }
@@ -24,6 +25,7 @@ base64 = "0.22"
 rfd = { version = "0.16", default-features = false }
 tauri-plugin-single-instance = "2.5.5"
 argon2 = "0.5"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
 rand_core = { version = "0.6", features = ["std"] }
 tauri-plugin-updater = "2.0.0"
 tauri-plugin-process = "2.0.0"

@@ -8428,3 +8428,129 @@ fn test_v0115_near_expiry_batches_and_min_stock_level() {
     assert_eq!(near_60[0].cost_paise, 0);
     assert_eq!(near_60[0].cost_per_base_unit, 0);
 }
+
+#[test]
+fn test_v020_offline_ed25519_license_system() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use ed25519_dalek::{Signer, SigningKey};
+    use crate::license::{
+        activate_license_inner, compute_machine_code, get_license_status_inner, LicensePayload,
+    };
+
+    let seed: [u8; 32] = [7u8; 32];
+    let signing_key = SigningKey::from_bytes(&seed);
+    let verifying_key = signing_key.verifying_key();
+
+    let machine_a = compute_machine_code("GUID-PC-001", "SHOP-COUNTER-1");
+    let machine_b = compute_machine_code("GUID-PC-002", "SHOP-COUNTER-2");
+    assert!(machine_a.starts_with("QS-"));
+    assert_eq!(machine_a.len(), 17); // QS-XXXX-XXXX-XXXX
+    assert_ne!(machine_a, machine_b);
+
+    let sign_payload = |payload: &LicensePayload| -> String {
+        let json = serde_json::to_vec(payload).unwrap();
+        let b64 = URL_SAFE_NO_PAD.encode(&json);
+        let msg = format!("QSL1.{}", b64);
+        let sig = signing_key.sign(msg.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+        format!("QSL1.{}.{}", b64, sig_b64)
+    };
+
+    // 1. Fresh DB starts in 7-day / 25-invoice trial
+    let conn = init_db(":memory:").unwrap();
+    let st0 = get_license_status_inner(&conn, "2026-12-01", &machine_a, &verifying_key).unwrap();
+    assert_eq!(st0.status, "trial");
+    assert_eq!(st0.trial_days_remaining, 7);
+    assert_eq!(st0.trial_invoices_remaining, 25);
+    assert!(st0.updates_allowed);
+
+    // Day 8 -> trial expired
+    let st_day8 = get_license_status_inner(&conn, "2026-12-09", &machine_a, &verifying_key).unwrap();
+    assert_eq!(st_day8.status, "trial_expired");
+    assert!(!st_day8.updates_allowed);
+
+    // 2. Clock rollback guard (max_seen_date is now 2026-12-09; rolling back to 2026-12-05 triggers clock_tampered)
+    let st_rollback = get_license_status_inner(&conn, "2026-12-05", &machine_a, &verifying_key).unwrap();
+    assert_eq!(st_rollback.status, "clock_tampered");
+    assert!(st_rollback.clock_tampered);
+    assert!(!st_rollback.updates_allowed);
+
+    // 3. 25-invoice trial limit on a fresh DB
+    let conn2 = init_db(":memory:").unwrap();
+    for i in 1..=24 {
+        conn2.execute(
+            "INSERT INTO sales (invoice_no, date, customer_id, payment_mode, total_amount)
+             VALUES (?1, '2026-12-01', 1, 'cash', 10000)",
+            rusqlite::params![format!("KK/26-27/{:04}", i)],
+        ).unwrap();
+    }
+    let st_24 = get_license_status_inner(&conn2, "2026-12-01", &machine_a, &verifying_key).unwrap();
+    assert_eq!(st_24.status, "trial");
+    assert_eq!(st_24.trial_invoices_remaining, 1);
+
+    conn2.execute(
+        "INSERT INTO sales (invoice_no, date, customer_id, payment_mode, total_amount)
+         VALUES ('KK/26-27/0025', '2026-12-01', 1, 'cash', 10000)",
+        [],
+    ).unwrap();
+    let st_25 = get_license_status_inner(&conn2, "2026-12-01", &machine_a, &verifying_key).unwrap();
+    assert_eq!(st_25.status, "trial_expired");
+    assert_eq!(st_25.trial_invoices_remaining, 0);
+
+    // 4. Reject tampered payload
+    let valid_payload = LicensePayload {
+        v: 1,
+        license_id: "LIC-001".to_string(),
+        machine_code: machine_a.clone(),
+        shop_name: "Kisan Agro".to_string(),
+        plan: "single_pc".to_string(),
+        issued_at: "2026-12-01".to_string(),
+        amc_expires_at: "2027-12-01".to_string(),
+        license_expires_at: None,
+    };
+    let valid_token = sign_payload(&valid_payload);
+    let mut parts: Vec<String> = valid_token.split('.').map(|s| s.to_string()).collect();
+    let tampered_payload = LicensePayload {
+        shop_name: "Hacker Agro".to_string(),
+        ..valid_payload.clone()
+    };
+    parts[1] = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&tampered_payload).unwrap());
+    let tampered_token = parts.join(".");
+    let err_tampered = activate_license_inner(&conn2, &tampered_token, "2026-12-01", &machine_a, &verifying_key).unwrap_err();
+    assert!(err_tampered.contains("signature verification failed"));
+
+    // 5. Reject wrong machine_code
+    let wrong_pc_token = sign_payload(&LicensePayload {
+        machine_code: machine_b.clone(),
+        ..valid_payload.clone()
+    });
+    let err_machine = activate_license_inner(&conn2, &wrong_pc_token, "2026-12-01", &machine_a, &verifying_key).unwrap_err();
+    assert!(err_machine.contains("bound to machine"));
+
+    // 6. Valid activation (single_pc) -> active & updates_allowed == true before AMC expiry
+    let act_ok = activate_license_inner(&conn2, &valid_token, "2026-12-01", &machine_a, &verifying_key).unwrap();
+    assert_eq!(act_ok.status, "active");
+    assert!(act_ok.updates_allowed);
+    assert_eq!(act_ok.shop_name.as_deref(), Some("Kisan Agro"));
+
+    // 7. After AMC expiry on single_pc -> app remains active, updates_allowed == false
+    let amc_expired_st = get_license_status_inner(&conn2, "2027-12-02", &machine_a, &verifying_key).unwrap();
+    assert_eq!(amc_expired_st.status, "active");
+    assert!(!amc_expired_st.updates_allowed);
+
+    // 8. Subscription expiry -> status == "expired" & updates_allowed == false
+    let sub_token = sign_payload(&LicensePayload {
+        plan: "subscription".to_string(),
+        amc_expires_at: "2027-06-01".to_string(),
+        license_expires_at: Some("2027-06-01".to_string()),
+        ..valid_payload
+    });
+    let conn3 = init_db(":memory:").unwrap();
+    let sub_active = activate_license_inner(&conn3, &sub_token, "2026-12-01", &machine_a, &verifying_key).unwrap();
+    assert_eq!(sub_active.status, "active");
+    assert!(sub_active.updates_allowed);
+
+    let sub_expired = get_license_status_inner(&conn3, "2027-06-02", &machine_a, &verifying_key).unwrap();
+    assert_eq!(sub_expired.status, "expired");
+    assert!(!sub_expired.updates_allowed);
+}

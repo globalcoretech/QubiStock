@@ -8,6 +8,7 @@ import {
   DEFAULT_VISIBLE_COLUMNS,
   SessionUser,
   SecurityStatus,
+  LicenseStatus,
 } from "../types";
 import { Translations, Language } from "../i18n";
 import { FeedbackBanner } from "../components/FeedbackBanner";
@@ -31,6 +32,8 @@ interface SettingsViewProps {
   securityStatus?: SecurityStatus | null;
   onEnableSecurity?: () => void;
   onUpdateAutoLock?: (minutes: number) => void;
+  licenseStatus?: LicenseStatus | null;
+  onOpenActivation?: () => void;
 }
 
 export function SettingsView({
@@ -42,6 +45,8 @@ export function SettingsView({
   securityStatus,
   onEnableSecurity,
   onUpdateAutoLock,
+  licenseStatus,
+  onOpenActivation,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<"general" | "bill" | "printer" | "users">("bill");
   const [formData, setFormData] = useState<AppSettings>({
@@ -1068,6 +1073,73 @@ export function SettingsView({
                 </div>
               </div>
 
+              {/* License & AMC Status Card */}
+              <div
+                data-testid="settings-license-card"
+                className="p-4 bg-gradient-to-br from-emerald-50/80 to-teal-50/70 border border-emerald-200 rounded-xl space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-emerald-950 uppercase tracking-wider">
+                      {lang === "hi" ? "लाइसेंस एवं AMC स्थिति (License & AMC Status)" : "License & AMC Status"}
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {licenseStatus?.message || (lang === "hi" ? "ऑफ़लाइन हार्डवेयर-लॉक्ड लाइसेंस" : "Offline hardware-locked license")}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                        licenseStatus?.status === "active"
+                          ? "bg-emerald-700 text-white"
+                          : licenseStatus?.status === "trial"
+                          ? "bg-amber-100 text-amber-900 border border-amber-300"
+                          : "bg-rose-100 text-rose-900 border border-rose-300"
+                      }`}
+                    >
+                      {licenseStatus?.status || "unknown"}
+                    </span>
+                    {onOpenActivation && (
+                      <button
+                        type="button"
+                        data-testid="settings-open-activation-btn"
+                        onClick={onOpenActivation}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer shadow-2xs"
+                      >
+                        {licenseStatus?.status === "active"
+                          ? lang === "hi"
+                            ? "लाइसेंस / AMC नवीनीकरण"
+                            : "Activate / Renew License"
+                          : lang === "hi"
+                          ? "लाइसेंस सक्रिय करें"
+                          : "Activate License"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs bg-white/85 border border-emerald-200/80 rounded-lg p-2.5">
+                  <div>
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">Plan</div>
+                    <div className="font-bold text-slate-900">{licenseStatus?.plan || "trial"}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">Shop Name</div>
+                    <div className="font-semibold text-slate-900 truncate">{licenseStatus?.shop_name || formData.shopName || "—"}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">Request Code</div>
+                    <div className="font-mono font-bold text-slate-900 select-all">{licenseStatus?.machine_code || "QS-XXXX-XXXX-XXXX"}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">AMC Valid Until</div>
+                    <div className={`font-mono font-bold ${licenseStatus?.updates_allowed === false ? "text-rose-700" : "text-emerald-800"}`}>
+                      {licenseStatus?.amc_expires_at || (licenseStatus?.status === "trial" ? "Trial" : "—")}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   {t.settings.footerNote}
@@ -1101,6 +1173,7 @@ export function SettingsView({
           notes={updateDetails.notes}
           date={updateDetails.date}
           onClose={() => setShowUpdateModal(false)}
+          onOpenActivation={onOpenActivation}
           lang={lang}
         />
       )}

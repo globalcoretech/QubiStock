@@ -19,5 +19,7 @@ bills-preview/
 .serena/
 installer/*.exe
 installer/*.zip
+installer/*.key
 installer/key.txt
+installer/license_private.key
 installer.zip

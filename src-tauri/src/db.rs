@@ -445,5 +445,15 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         []
     );
 
+    // Offline Hardware-Locked License State (single row id = 1)
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS license_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            license_token TEXT,
+            trial_started_at TEXT NOT NULL,
+            max_seen_date TEXT NOT NULL
+        );"
+    )?;
+
     Ok(())
 }

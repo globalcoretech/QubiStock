@@ -966,3 +966,21 @@ export interface NearExpiryBatchInfo {
   cost_paise: number;
   days_left: number;
 }
+
+export interface LicenseStatus {
+  status: "trial" | "trial_expired" | "active" | "expired" | "clock_tampered" | "invalid";
+  machine_code: string;
+  shop_name?: string | null;
+  plan?: string | null;
+  license_id?: string | null;
+  issued_at?: string | null;
+  amc_expires_at?: string | null;
+  license_expires_at?: string | null;
+  updates_allowed: boolean;
+  trial_days_used: number;
+  trial_days_remaining: number;
+  trial_invoices_created: number;
+  trial_invoices_remaining: number;
+  clock_tampered: boolean;
+  message: string;
+}

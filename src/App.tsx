@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./index.css";
-import { View, AppSettings, DEFAULT_SETTINGS, IntegrityCheckReport, StartupHealthInfo, RestoreResult, DbSafetyInfo, BackupInfo, SessionUser, SecurityStatus, PosVoucherMode } from "./types";
+import { View, AppSettings, DEFAULT_SETTINGS, IntegrityCheckReport, StartupHealthInfo, RestoreResult, DbSafetyInfo, BackupInfo, SessionUser, SecurityStatus, PosVoucherMode, LicenseStatus } from "./types";
 import { InitialSetupWizard } from "./components/InitialSetupWizard";
 import { LoginModal } from "./components/LoginModal";
 import { LockScreenOverlay } from "./components/LockScreenOverlay";
+import { ActivationModal } from "./components/ActivationModal";
 import { Language, translations, getInitialLanguage, saveLanguagePreference } from "./i18n";
 import { Sidebar } from "./components/Sidebar";
 import { AlertCircle, LogOut } from "./components/icons";
@@ -197,6 +198,8 @@ export default function App() {
   const [alteringInvoice, setAlteringInvoice] = useState<{ invoiceNo: string; type: "sale" | "purchase" } | null>(null);
 
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+  const [isActivationOpen, setIsActivationOpen] = useState(false);
   const [integrityReport, setIntegrityReport] = useState<IntegrityCheckReport | null>(null);
   const [isRestoringFromCorruption, setIsRestoringFromCorruption] = useState(false);
   const [corruptionFeedback, setCorruptionFeedback] = useState<string | null>(null);
@@ -587,6 +590,15 @@ export default function App() {
     invoke<string>("init_db_cmd")
       .then(async () => {
         await refreshSecurityStatus();
+        // Fetch offline hardware-locked license / trial status
+        try {
+          const lic = await invoke<LicenseStatus>("get_license_status_cmd");
+          if (lic && typeof lic.status === "string") {
+            setLicenseStatus(lic);
+          }
+        } catch (e) {
+          console.warn("get_license_status_cmd startup check skipped:", e);
+        }
         // Startup health check (PRAGMA quick_check from startup)
         try {
           const health = await invoke<StartupHealthInfo>("get_startup_health_cmd");
@@ -832,16 +844,32 @@ export default function App() {
             )}
           </div>
 
-          <button
-            type="button"
-            data-testid="open-quick-goto-btn"
-            onClick={() => setIsQuickGoToOpen(true)}
-            className="px-3 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all hover:scale-[1.02] cursor-pointer flex-shrink-0"
-            title="Alt + G / Ctrl + K"
-          >
-            <span>⚡</span>
-            <span>{lang === "hi" ? "फटाफट रिपोर्ट / एडिटर (Alt+G)" : "Quick Go To (Alt+G)"}</span>
-          </button>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {licenseStatus?.status === "trial" && (
+              <button
+                type="button"
+                data-testid="trial-status-pill"
+                onClick={() => setIsActivationOpen(true)}
+                className="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors"
+                title={lang === "hi" ? "लाइसेंस सक्रिय करने के लिए क्लिक करें" : "Click to activate license"}
+              >
+                <span>
+                  Trial: {licenseStatus.trial_days_remaining}d / {licenseStatus.trial_invoices_remaining} bills left
+                </span>
+                <span className="underline text-emerald-800">Activate</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="open-quick-goto-btn"
+              onClick={() => setIsQuickGoToOpen(true)}
+              className="px-3 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all hover:scale-[1.02] cursor-pointer flex-shrink-0"
+              title="Alt + G / Ctrl + K"
+            >
+              <span>⚡</span>
+              <span>{lang === "hi" ? "फटाफट रिपोर्ट / एडिटर (Alt+G)" : "Quick Go To (Alt+G)"}</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-auto min-w-0 p-3 sm:p-3.5 lg:p-4">
@@ -1048,6 +1076,8 @@ export default function App() {
                     lang={lang}
                     currentUser={currentUser}
                     securityStatus={securityStatus}
+                    licenseStatus={licenseStatus}
+                    onOpenActivation={() => setIsActivationOpen(true)}
                     onEnableSecurity={() => setShowInitialSetup(true)}
                     onUpdateAutoLock={async (minutes) => {
                       try {
@@ -1253,9 +1283,37 @@ export default function App() {
           date={availableUpdate.date}
           onClose={() => setAvailableUpdate(null)}
           onSnoozed={() => setAvailableUpdate(null)}
+          onOpenActivation={() => setIsActivationOpen(true)}
           lang={lang}
         />
       )}
+
+      {/* Offline License Activation & Trial/Expiry Gate */}
+      {(() => {
+        const isLicenseBlocked = Boolean(
+          licenseStatus &&
+            ["trial_expired", "expired", "clock_tampered", "invalid"].includes(licenseStatus.status) &&
+            currentView !== "Backup"
+        );
+        return (
+          <ActivationModal
+            isOpen={isActivationOpen || isLicenseBlocked}
+            blocking={isLicenseBlocked}
+            onClose={() => setIsActivationOpen(false)}
+            licenseStatus={licenseStatus}
+            shopName={settings.shopName}
+            lang={lang}
+            onActivated={(nextStatus) => {
+              setLicenseStatus(nextStatus);
+              setIsActivationOpen(false);
+            }}
+            onOpenBackup={() => {
+              setIsActivationOpen(false);
+              setCurrentView("Backup");
+            }}
+          />
+        );
+      })()}
     </div>
     </>
   );
