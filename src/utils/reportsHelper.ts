@@ -59,18 +59,34 @@ export function generateCsvWithBom(headers: string[], rows: (string | number)[][
 /**
  * Prepares CSV data for Report 1: Sales & Profit With vs Without GST
  */
-export function prepareSalesGstModeCsv(report: SalesGstModeReport): { headers: string[]; rows: (string | number)[][] } {
-  const headers = [
-    "समूह (Group)",
-    "बिल संख्या (Bills)",
-    "कर योग्य बिक्री (Taxable ₹)",
-    "GST प्राप्त (GST ₹)",
-    "कुल बिल राशि (Bill Total ₹)",
-    "लागत (Cost ₹)",
-    "लाभ (Profit ₹)",
-    "मार्जिन (Margin %)",
-    "प्रिंट अंतर (Diff vs Printed ₹)",
-  ];
+export function prepareSalesGstModeCsv(
+  report: SalesGstModeReport,
+  lang: "en" | "hi" = "hi"
+): { headers: string[]; rows: (string | number)[][] } {
+  const headers =
+    lang === "hi"
+      ? [
+          "समूह (Group)",
+          "बिल संख्या (Bills)",
+          "कर योग्य बिक्री (Taxable ₹)",
+          "GST प्राप्त (GST ₹)",
+          "कुल बिल राशि (Bill Total ₹)",
+          "लागत (Cost ₹)",
+          "लाभ (Profit ₹)",
+          "मार्जिन (Margin %)",
+          "प्रिंट अंतर (Diff vs Printed ₹)",
+        ]
+      : [
+          "Group",
+          "Bills",
+          "Taxable Sales (₹)",
+          "GST Collected (₹)",
+          "Bill Total (₹)",
+          "Cost (₹)",
+          "Profit (₹)",
+          "Margin (%)",
+          "Diff vs Printed (₹)",
+        ];
 
   const rows: (string | number)[][] = report.groups.map((g) => [
     g.group_name || g.group_key,
@@ -86,7 +102,7 @@ export function prepareSalesGstModeCsv(report: SalesGstModeReport): { headers: s
 
   // Total row
   rows.push([
-    "कुल योग (Total)",
+    lang === "hi" ? "कुल योग (Total)" : "Total",
     report.total_bills_count,
     (report.total_taxable_sales / 100).toFixed(2),
     (report.total_gst_collected / 100).toFixed(2),
@@ -103,19 +119,36 @@ export function prepareSalesGstModeCsv(report: SalesGstModeReport): { headers: s
 /**
  * Prepares CSV data for Report 1 Group Drill-Down Invoices
  */
-export function prepareGroupInvoicesCsv(group: SalesGstModeGroupSummary): { headers: string[]; rows: (string | number)[][] } {
-  const headers = [
-    "तारीख",
-    "बिल नं",
-    "पार्टी",
-    "कर योग्य (₹)",
-    "GST (₹)",
-    "कुल बिल राशि (₹)",
-    "लागत (₹)",
-    "लाभ (₹)",
-    "प्रिंट मोड",
-    "प्रिंट का समय",
-  ];
+export function prepareGroupInvoicesCsv(
+  group: SalesGstModeGroupSummary,
+  lang: "en" | "hi" = "hi"
+): { headers: string[]; rows: (string | number)[][] } {
+  const headers =
+    lang === "hi"
+      ? [
+          "तारीख",
+          "बिल नं",
+          "पार्टी",
+          "कर योग्य (₹)",
+          "GST (₹)",
+          "कुल बिल राशि (₹)",
+          "लागत (₹)",
+          "लाभ (₹)",
+          "प्रिंट मोड",
+          "प्रिंट का समय",
+        ]
+      : [
+          "Date",
+          "Invoice No",
+          "Party",
+          "Taxable (₹)",
+          "GST (₹)",
+          "Bill Total (₹)",
+          "Cost (₹)",
+          "Profit (₹)",
+          "Print Mode",
+          "Printed At",
+        ];
 
   const rows = group.invoices.map((inv) => [
     formatDate(inv.date),
@@ -136,21 +169,38 @@ export function prepareGroupInvoicesCsv(group: SalesGstModeGroupSummary): { head
 /**
  * Prepares CSV data for Report 2: Item-wise Parties
  */
-export function prepareItemPartiesCsv(report: ItemPartiesReport): { headers: string[]; rows: (string | number)[][] } {
+export function prepareItemPartiesCsv(
+  report: ItemPartiesReport,
+  lang: "en" | "hi" = "hi"
+): { headers: string[]; rows: (string | number)[][] } {
   const isPurchase = report.direction !== "sold_to";
-  const unit = report.base_unit || "यूनिट";
-  const headers = [
-    isPurchase ? "सप्लायर का नाम" : "ग्राहक का नाम",
-    "बिल संख्या",
-    `कुल मात्रा (${unit})`,
-    "कर योग्य राशि (Taxable ₹)",
-    "कुल राशि (GST सहित ₹)",
-    `न्यूनतम भाव (₹/${unit})`,
-    `अधिकतम भाव (₹/${unit})`,
-    `औसत भाव (₹/${unit})`,
-    `अंतिम भाव (₹/${unit})`,
-    "अंतिम तारीख",
-  ];
+  const unit = report.base_unit || (lang === "hi" ? "यूनिट" : "unit");
+  const headers =
+    lang === "hi"
+      ? [
+          isPurchase ? "सप्लायर का नाम" : "ग्राहक का नाम",
+          "बिल संख्या",
+          `कुल मात्रा (${unit})`,
+          "कर योग्य राशि (Taxable ₹)",
+          "कुल राशि (GST सहित ₹)",
+          `न्यूनतम भाव (₹/${unit})`,
+          `अधिकतम भाव (₹/${unit})`,
+          `औसत भाव (₹/${unit})`,
+          `अंतिम भाव (₹/${unit})`,
+          "अंतिम तारीख",
+        ]
+      : [
+          isPurchase ? "Supplier Name" : "Customer Name",
+          "Bills",
+          `Total Qty (${unit})`,
+          "Taxable (₹)",
+          "Total Amount (Incl. GST ₹)",
+          `Min Rate (₹/${unit})`,
+          `Max Rate (₹/${unit})`,
+          `Avg Rate (₹/${unit})`,
+          `Last Rate (₹/${unit})`,
+          "Last Date",
+        ];
 
   const rows: (string | number)[][] = report.parties.map((p) => [
     p.party_name,
@@ -167,7 +217,7 @@ export function prepareItemPartiesCsv(report: ItemPartiesReport): { headers: str
 
   // Total row
   rows.push([
-    "कुल योग (Total)",
+    lang === "hi" ? "कुल योग (Total)" : "Total",
     report.total_bills_count,
     formatQty(report.total_qty),
     ((report.total_taxable ?? report.total_amount) / 100).toFixed(2),
@@ -185,19 +235,36 @@ export function prepareItemPartiesCsv(report: ItemPartiesReport): { headers: str
 /**
  * Prepares CSV data for Report 3: Party-wise Items
  */
-export function preparePartyItemsCsv(report: PartyItemsReport): { headers: string[]; rows: (string | number)[][] } {
-  const headers = [
-    "सामान का नाम (Item)",
-    "बिल संख्या",
-    "कुल मात्रा",
-    "कर योग्य राशि (Taxable ₹)",
-    "कुल राशि (GST सहित ₹)",
-    "न्यूनतम भाव (₹/यूनिट)",
-    "अधिकतम भाव (₹/यूनिट)",
-    "औसत भाव (₹/यूनिट)",
-    "अंतिम भाव (₹/यूनिट)",
-    "अंतिम तारीख",
-  ];
+export function preparePartyItemsCsv(
+  report: PartyItemsReport,
+  lang: "en" | "hi" = "hi"
+): { headers: string[]; rows: (string | number)[][] } {
+  const headers =
+    lang === "hi"
+      ? [
+          "सामान का नाम (Item)",
+          "बिल संख्या",
+          "कुल मात्रा",
+          "कर योग्य राशि (Taxable ₹)",
+          "कुल राशि (GST सहित ₹)",
+          "न्यूनतम भाव (₹/यूनिट)",
+          "अधिकतम भाव (₹/यूनिट)",
+          "औसत भाव (₹/यूनिट)",
+          "अंतिम भाव (₹/यूनिट)",
+          "अंतिम तारीख",
+        ]
+      : [
+          "Item Name",
+          "Bills",
+          "Total Qty",
+          "Taxable (₹)",
+          "Total Amount (Incl. GST ₹)",
+          "Min Rate (₹/unit)",
+          "Max Rate (₹/unit)",
+          "Avg Rate (₹/unit)",
+          "Last Rate (₹/unit)",
+          "Last Date",
+        ];
 
   const rows: (string | number)[][] = report.items.map((it) => [
     it.item_name,
@@ -214,7 +281,7 @@ export function preparePartyItemsCsv(report: PartyItemsReport): { headers: strin
 
   // Total row
   rows.push([
-    "कुल योग (Total)",
+    lang === "hi" ? "कुल योग (Total)" : "Total",
     report.total_bills_count,
     report.total_qty ? formatQty(report.total_qty) : "-",
     ((report.total_taxable ?? report.total_amount) / 100).toFixed(2),

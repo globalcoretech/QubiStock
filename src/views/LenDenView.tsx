@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { PartyBalance, SessionUser } from "../types";
+import { PartyBalance, SessionUser, ProFeatureId } from "../types";
 import { Translations, Language } from "../i18n";
 import { Search, X, ArrowDownLeft, ArrowUpRight, BookOpen, Wallet } from "../components/icons";
 import { EmptyTableMessage } from "../components/FeedbackBanner";
@@ -21,6 +21,7 @@ interface LenDenViewProps {
   upiId?: string | null;
   onOpenPayment?: (partyId?: number, type?: "receipt" | "payment") => void;
   currentUser?: SessionUser | null;
+  onOpenProFeature?: (featureId: ProFeatureId) => void;
 }
 
 type BalanceFilter = "all" | "receivable" | "payable" | "settled";
@@ -37,6 +38,7 @@ export function LenDenView({
   upiId,
   onOpenPayment,
   currentUser,
+  onOpenProFeature,
 }: LenDenViewProps) {
   const [balances, setBalances] = useState<PartyBalance[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -114,6 +116,22 @@ export function LenDenView({
             >
               <Wallet size={14} strokeWidth={2} />
               <span>{lang === "hi" ? "पैसा मिला / दिया" : "Payment / Receipt"}</span>
+            </button>
+          )}
+
+          {onOpenProFeature && (
+            <button
+              type="button"
+              data-testid="lenden-pro-bulk_whatsapp_broadcast"
+              onClick={() => onOpenProFeature("bulk_whatsapp_broadcast")}
+              className="py-1.5 px-2.5 rounded-lg border border-amber-200/90 bg-white/75 backdrop-blur-xs opacity-85 hover:opacity-100 hover:bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-all cursor-pointer"
+              title={lang === "hi" ? "बल्क व्हाट्सऐप ब्रॉडकास्ट (Pro)" : "Bulk WhatsApp Broadcast (Pro)"}
+            >
+              <span>📢</span>
+              <span>{lang === "hi" ? "बल्क WhatsApp" : "Bulk WhatsApp Broadcast"}</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black">
+                PRO
+              </span>
             </button>
           )}
 
@@ -330,7 +348,15 @@ export function LenDenView({
                                   ? "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100"
                                   : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                               }`}
-                              title={b.net_balance > 0 ? "पैसा मिला दर्ज करें" : "पैसा दिया दर्ज करें"}
+                              title={
+                                b.net_balance > 0
+                                  ? lang === "hi"
+                                    ? "पैसा मिला दर्ज करें"
+                                    : "Record payment received"
+                                  : lang === "hi"
+                                  ? "पैसा दिया दर्ज करें"
+                                  : "Record payment made"
+                              }
                             >
                               <Wallet size={12} />
                               <span className="hidden sm:inline">

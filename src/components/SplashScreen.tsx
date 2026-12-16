@@ -61,9 +61,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         <p className="text-sm sm:text-base font-bold tracking-wide text-teal-200/95 mt-1">
           Smart Inventory & Billing Suite
         </p>
-        <p className="text-xs text-slate-400 mt-0.5 font-medium">
-          स्मार्ट व्यापार एवं डिजिटल बही-खाता
-        </p>
 
         {/* Sleek Animated Progress Bar */}
         <div className="w-64 sm:w-72 h-1.5 bg-slate-800/90 rounded-full mt-8 overflow-hidden p-0.5 border border-teal-500/25">
@@ -74,7 +71,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         </div>
 
         <span className="text-[11px] font-medium text-slate-400 mt-2.5 tracking-wider animate-pulse">
-          सिस्टम शुरू हो रहा है... / Initializing...
+          Initializing...
         </span>
       </div>
 
@@ -83,7 +80,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         <span>QubiStock {appVersion}</span>
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping inline-block" />
-          सुरक्षित ऑफलाइन डेटाबेस
+          Offline SQLite Engine
         </span>
       </div>
     </div>

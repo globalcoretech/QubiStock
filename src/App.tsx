@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./index.css";
-import { View, AppSettings, DEFAULT_SETTINGS, IntegrityCheckReport, StartupHealthInfo, RestoreResult, DbSafetyInfo, BackupInfo, SessionUser, SecurityStatus, PosVoucherMode, LicenseStatus } from "./types";
+import { View, AppSettings, DEFAULT_SETTINGS, IntegrityCheckReport, StartupHealthInfo, RestoreResult, DbSafetyInfo, BackupInfo, SessionUser, SecurityStatus, PosVoucherMode, LicenseStatus, ProFeatureId } from "./types";
 import { InitialSetupWizard } from "./components/InitialSetupWizard";
 import { LoginModal } from "./components/LoginModal";
 import { LockScreenOverlay } from "./components/LockScreenOverlay";
 import { ActivationModal } from "./components/ActivationModal";
+import { ProFeatureModal } from "./components/ProFeatureModal";
 import { Language, translations, getInitialLanguage, saveLanguagePreference } from "./i18n";
 import { Sidebar } from "./components/Sidebar";
 import { AlertCircle, LogOut } from "./components/icons";
@@ -200,6 +201,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [isActivationOpen, setIsActivationOpen] = useState(false);
+  const [proModalFeature, setProModalFeature] = useState<ProFeatureId | null>(null);
   const [integrityReport, setIntegrityReport] = useState<IntegrityCheckReport | null>(null);
   const [isRestoringFromCorruption, setIsRestoringFromCorruption] = useState(false);
   const [corruptionFeedback, setCorruptionFeedback] = useState<string | null>(null);
@@ -357,10 +359,10 @@ export default function App() {
         // Global screen-selection shortcuts (Tally/Marg style)
         const isStaff = currentUser.role === "staff";
 
-        if (e.altKey && e.key === "1") {
+        if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "1") {
           e.preventDefault();
           setCurrentView("Dashboard");
-        } else if (e.altKey && e.key === "2") {
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "2") {
           e.preventDefault();
           setCurrentView("DayBook");
         } else if (((e.ctrlKey || e.metaKey) && e.key === "F8") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F4")) {
@@ -372,25 +374,28 @@ export default function App() {
         } else if (((e.ctrlKey || e.metaKey) && (e.key === "e" || e.key === "E")) || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F6")) {
           e.preventDefault();
           handlePosVoucherSwitch("expiry_writeoff");
-        } else if ((e.altKey && e.key === "3") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F8")) {
+        } else if ((e.altKey && !e.ctrlKey && !e.metaKey && e.key === "3") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F8")) {
           e.preventDefault();
           handlePosVoucherSwitch("sale");
-        } else if ((e.altKey && e.key === "4") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9")) {
+        } else if ((e.altKey && !e.ctrlKey && !e.metaKey && e.key === "4") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9")) {
           e.preventDefault();
           handlePosVoucherSwitch("purchase");
-        } else if (e.altKey && e.key === "5") {
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "5") {
           e.preventDefault();
           setCurrentView("Payment");
-        } else if (e.altKey && e.key === "6") {
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "6") {
           e.preventDefault();
           setCurrentView("Stock");
-        } else if (e.altKey && e.key === "7") {
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "7") {
           e.preventDefault();
           setCurrentView("Len-Den");
-        } else if (e.altKey && e.key === "8") {
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "8") {
           e.preventDefault();
           if (!isStaff) setCurrentView("Reports");
-        } else if (e.altKey && (e.key === "m" || e.key === "M")) {
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "9") {
+          e.preventDefault();
+          document.querySelector<HTMLButtonElement>('[data-testid="nav-More"]')?.click();
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "m" || e.key === "M")) {
           e.preventDefault();
           const activeNav = document.querySelector<HTMLButtonElement>(
             `[data-testid="nav-${currentView}"]`
@@ -1010,6 +1015,7 @@ export default function App() {
                     booksLockedUntil={settings.booksLockedUntil}
                     t={t}
                     lang={lang}
+                    onOpenProFeature={setProModalFeature}
                     shopName={settings.shopName}
                     shopPhone={settings.phone}
                     shopAddress={settings.address}
@@ -1063,6 +1069,7 @@ export default function App() {
                       setCurrentView(type === "sale" ? "Sale" : "Purchase");
                       triggerGlobalRefresh();
                     }}
+                    onOpenProFeature={setProModalFeature}
                     t={t}
                     lang={lang}
                   />
@@ -1074,6 +1081,7 @@ export default function App() {
                     onSave={updateSettings}
                     t={t}
                     lang={lang}
+                    onOpenProFeature={setProModalFeature}
                     currentUser={currentUser}
                     securityStatus={securityStatus}
                     licenseStatus={licenseStatus}
@@ -1108,6 +1116,7 @@ export default function App() {
                     onUpdateSettings={updateSettings}
                     t={t}
                     lang={lang}
+                    onOpenProFeature={setProModalFeature}
                   />
                 )}
               </div>
@@ -1314,6 +1323,15 @@ export default function App() {
           />
         );
       })()}
+
+      <ProFeatureModal
+        isOpen={Boolean(proModalFeature)}
+        featureId={proModalFeature}
+        onClose={() => setProModalFeature(null)}
+        machineCode={licenseStatus?.machine_code}
+        shopName={settings.shopName}
+        lang={lang}
+      />
     </div>
     </>
   );

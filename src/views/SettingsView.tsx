@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   AppSettings,
   Feedback,
@@ -9,6 +10,9 @@ import {
   SessionUser,
   SecurityStatus,
   LicenseStatus,
+  Godown,
+  MasterDeleteResult,
+  ProFeatureId,
 } from "../types";
 import { Translations, Language } from "../i18n";
 import { FeedbackBanner } from "../components/FeedbackBanner";
@@ -34,6 +38,7 @@ interface SettingsViewProps {
   onUpdateAutoLock?: (minutes: number) => void;
   licenseStatus?: LicenseStatus | null;
   onOpenActivation?: () => void;
+  onOpenProFeature?: (featureId: ProFeatureId) => void;
 }
 
 export function SettingsView({
@@ -47,6 +52,7 @@ export function SettingsView({
   onUpdateAutoLock,
   licenseStatus,
   onOpenActivation,
+  onOpenProFeature,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<"general" | "bill" | "printer" | "users">("bill");
   const [formData, setFormData] = useState<AppSettings>({
@@ -63,6 +69,20 @@ export function SettingsView({
 
   const appVersion = useAppVersion();
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [godowns, setGodowns] = useState<Godown[]>([]);
+
+  const loadGodowns = async () => {
+    try {
+      const list = await invoke<Godown[]>("get_godowns_cmd");
+      setGodowns(list || []);
+    } catch {
+      // Ignore in test mode
+    }
+  };
+
+  useEffect(() => {
+    loadGodowns();
+  }, []);
   const [updateDetails, setUpdateDetails] = useState<{
     version: string;
     currentVersion?: string;
@@ -197,40 +217,40 @@ export function SettingsView({
       invoiceDetails: {
         invoice_no: invNo,
         date: localTodayIso(),
-        party_name: "सुरेश कुमार पाटीदार (किसान)",
-        party_village: "ग्राम बिलकिसगंज, सीहोर",
+        party_name: lang === "hi" ? "सुरेश कुमार पाटीदार (किसान)" : "Suresh Kumar Patidar (Farmer)",
+        party_village: lang === "hi" ? "ग्राम बिलकिसगंज, सीहोर" : "Bilkisganj, Sehore",
         party_phone: "9826012345",
         party_gstin: null,
         payment_mode: "cash",
         lines: [
           {
-            item_name: "यूरिया 45kg (नीम लेपित)",
+            item_name: lang === "hi" ? "यूरिया 45kg (नीम लेपित)" : "Urea 45kg (Neem Coated)",
             batch_no: "UR-2601",
             expiry: "2028-03-31",
-            qty: 10000, // 10 बोरी
-            unit: "बोरी",
+            qty: 10000, // 10 bags
+            unit: lang === "hi" ? "बोरी" : "bag",
             rate: 26650, // ₹266.50
             taxable: 253810,
             gst_amount: 12690,
             total: 266500,
           },
           {
-            item_name: "डीएपी 18:46:0 इफको (50kg)",
+            item_name: lang === "hi" ? "डीएपी 18:46:0 इफको (50kg)" : "DAP 18:46:0 IFFCO (50kg)",
             batch_no: "DP-2604",
             expiry: "2028-06-30",
-            qty: 5000, // 5 बोरी
-            unit: "बोरी",
+            qty: 5000, // 5 bags
+            unit: lang === "hi" ? "बोरी" : "bag",
             rate: 135000, // ₹1350
             taxable: 642857,
             gst_amount: 32143,
             total: 675000,
           },
           {
-            item_name: "क्लोरोपाइरीफॉस 20% EC (1L)",
+            item_name: lang === "hi" ? "क्लोरोपाइरीफॉस 20% EC (1L)" : "Chlorpyrifos 20% EC (1L)",
             batch_no: "CP-2509",
             expiry: "2027-09-30",
             qty: 2000, // 2 L
-            unit: "लीटर",
+            unit: lang === "hi" ? "लीटर" : "litre",
             rate: 46750, // ₹467.50
             taxable: 79237,
             gst_amount: 14263,
@@ -255,7 +275,9 @@ export function SettingsView({
             </h2>
             <p className="text-xs text-muted">
               {activeTab === "bill"
-                ? "जीएसटी बिल प्रारूप, दुकान लोगो, बैंक, UPI एवं प्रिंट सेटिंग्स"
+                ? lang === "hi"
+                  ? "जीएसटी बिल प्रारूप, दुकान लोगो, बैंक, UPI एवं प्रिंट सेटिंग्स"
+                  : "GST bill format, shop logo, bank, UPI & print settings"
                 : t.settings.subtitle}
             </p>
           </div>
@@ -274,7 +296,7 @@ export function SettingsView({
             }`}
           >
             <Printer size={15} />
-            <span>बिल सेटिंग्स (Bill Settings)</span>
+            <span>{lang === "hi" ? "बिल सेटिंग्स" : "Bill Settings"}</span>
           </button>
           <button
             type="button"
@@ -287,7 +309,7 @@ export function SettingsView({
             }`}
           >
             <Printer size={15} />
-            <span>प्रिंटर सेटअप (Printer Setup)</span>
+            <span>{lang === "hi" ? "प्रिंटर सेटअप" : "Printer Setup"}</span>
           </button>
           <button
             type="button"
@@ -300,7 +322,7 @@ export function SettingsView({
             }`}
           >
             <Settings size={15} />
-            <span>दुकान सेटिंग्स (General)</span>
+            <span>{lang === "hi" ? "दुकान सेटिंग्स" : "General"}</span>
           </button>
           {(!currentUser || currentUser.role === "owner") && (
             <button
@@ -314,7 +336,7 @@ export function SettingsView({
               }`}
             >
               <UsersIcon size={15} />
-              <span>यूज़र प्रबंधन (Users)</span>
+              <span>{lang === "hi" ? "यूज़र प्रबंधन" : "Users"}</span>
             </button>
           )}
         </div>
@@ -379,7 +401,7 @@ export function SettingsView({
                 {/* 1. Format & Language Card */}
                 <div className="bg-surface border border-border rounded-panel p-4 shadow-2xs space-y-3">
                   <h3 className="font-serif text-sm font-bold text-ink border-b border-border/80 pb-1.5 flex items-center justify-between">
-                    <span>१. बिल प्रारूप एवं भाषा (Format & Language)</span>
+                    <span>{lang === "hi" ? "१. बिल प्रारूप एवं भाषा" : "1. Bill Format & Language"}</span>
                     <span className="text-[11px] font-mono font-semibold text-forest">
                       FY Series: {formData.fyPrefix}/25-26/0001
                     </span>
@@ -448,7 +470,7 @@ export function SettingsView({
                 {/* 2. Shop Logo & Identity Card */}
                 <div className="bg-surface border border-border rounded-panel p-4 shadow-2xs space-y-3">
                   <h3 className="font-serif text-sm font-bold text-ink border-b border-border/80 pb-1.5">
-                    २. दुकान का लोगो एवं पहचान (Shop Branding)
+                    {lang === "hi" ? "२. दुकान का लोगो एवं पहचान" : "2. Shop Logo & Branding"}
                   </h3>
 
                   <div className="flex flex-wrap items-center gap-4">
@@ -495,7 +517,7 @@ export function SettingsView({
                 {/* 3. Bank & UPI Details Card */}
                 <div className="bg-surface border border-border rounded-panel p-4 shadow-2xs space-y-3">
                   <h3 className="font-serif text-sm font-bold text-ink border-b border-border/80 pb-1.5">
-                    ३. बैंक एवं डिजिटल भुगतान (Bank & UPI Details)
+                    {lang === "hi" ? "३. बैंक एवं डिजिटल भुगतान" : "3. Bank & UPI Details"}
                   </h3>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -571,7 +593,7 @@ export function SettingsView({
                 {/* 4. Terms, Signature & Columns Card */}
                 <div className="bg-surface border border-border rounded-panel p-4 shadow-2xs space-y-3">
                   <h3 className="font-serif text-sm font-bold text-ink border-b border-border/80 pb-1.5">
-                    ४. शर्तें, हस्ताक्षर एवं कॉलम नियंत्रण (Terms, Sign & Columns)
+                    {lang === "hi" ? "४. शर्तें, हस्ताक्षर एवं कॉलम नियंत्रण" : "4. Terms, Signature & Columns"}
                   </h3>
 
                   <div>
@@ -681,7 +703,7 @@ export function SettingsView({
                     className="w-full py-2.5 px-4 bg-forest hover:bg-forest-dark text-white rounded-xl text-sm font-bold shadow-md transition-all flex items-center justify-center gap-2"
                   >
                     <Check size={18} />
-                    <span>बिल सेटिंग्स सहेजें (Save Bill Settings)</span>
+                    <span>{lang === "hi" ? "बिल सेटिंग्स सहेजें" : "Save Bill Settings"}</span>
                   </button>
                 </div>
               </form>
@@ -1137,6 +1159,83 @@ export function SettingsView({
                       {licenseStatus?.amc_expires_at || (licenseStatus?.status === "trial" ? "Trial" : "—")}
                     </div>
                   </div>
+                </div>
+              </div>
+
+              {/* Mobile Live Sync (PRO) */}
+              {onOpenProFeature && (
+                <div
+                  data-testid="settings-pro-mobile-sync-card"
+                  className="p-3.5 rounded-xl border border-amber-200/90 bg-white/75 backdrop-blur-xs opacity-90 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                      <span>📱</span>
+                      <span>{lang === "hi" ? "मोबाइल लाइव सिंक (Mobile Live Sync)" : "Mobile Live Sync"}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black">
+                        PRO
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {lang === "hi"
+                        ? "फ़ोन से लाइव बिक्री, स्टॉक और उधारी रिपोर्ट देखें"
+                        : "Monitor daily sales, stock alerts, and udhaar collections from your phone"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="settings-pro-mobile_live_sync"
+                    onClick={() => onOpenProFeature("mobile_live_sync")}
+                    className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    {lang === "hi" ? "अनलॉक करें" : "Unlock PRO"}
+                  </button>
+                </div>
+              )}
+
+              {/* Godowns (Warehouses) Safe Delete */}
+              <div
+                data-testid="settings-godowns-card"
+                className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2"
+              >
+                <div className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  {lang === "hi" ? "गोदाम प्रबंधन (Godowns / Warehouses)" : "Godowns / Warehouses"}
+                </div>
+                <div className="divide-y divide-slate-200 bg-white border border-slate-200 rounded-lg">
+                  {godowns.map((g) => (
+                    <div key={g.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-800">
+                        {g.name}
+                        {g.id === 1 && (
+                          <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                            Default
+                          </span>
+                        )}
+                      </span>
+                      {g.id !== 1 && (
+                        <button
+                          type="button"
+                          data-testid={`delete-godown-btn-${g.id}`}
+                          onClick={async () => {
+                            try {
+                              const res = await invoke<MasterDeleteResult>("delete_godown_cmd", { id: g.id });
+                              setFeedback({ message: res.message, isError: false });
+                              await loadGodowns();
+                            } catch (e: any) {
+                              setFeedback({
+                                message: typeof e === "string" ? e : e?.message || String(e),
+                                isError: true,
+                              });
+                            }
+                          }}
+                          className="px-2 py-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 size={12} />
+                          <span>{lang === "hi" ? "हटाएं" : "Delete"}</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
 

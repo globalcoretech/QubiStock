@@ -76,10 +76,10 @@ function MovementModal({
             <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                 <tr>
-                  <th className="py-2 px-3">तारीख / Date</th>
-                  <th className="py-2 px-3">प्रकार / Type</th>
-                  <th className="py-2 px-3 text-right">मात्रा / Qty</th>
-                  <th className="py-2 px-3">इनवॉइस / Inv</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "तारीख" : "Date"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "प्रकार" : "Type"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "मात्रा" : "Qty"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "इनवॉइस" : "Invoice"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

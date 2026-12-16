@@ -1,0 +1,25 @@
+QUBISTOCK END-USER LICENSE AGREEMENT (EULA)
+GlobalCoreTech LLP
+
+IMPORTANT: PLEASE READ THIS LICENSE AGREEMENT CAREFULLY BEFORE INSTALLING OR USING QUBISTOCK.
+
+1. GRANT OF LICENSE
+GlobalCoreTech LLP ("Licensor") grants you ("Licensee") a non-exclusive, non-transferable license to install and use the QubiStock desktop application ("Software") in accordance with your purchased plan:
+- Trial Edition: Evaluation use only for up to 7 days or 25 invoices, whichever occurs first.
+- Single-PC License: Licensed for installation and operation on one (1) Windows computer bound to its hardware Machine Request Code (QS-XXXX-XXXX-XXXX).
+- Multi-PC (LAN) License: Licensed for the authorized number of PCs specified in your license certificate.
+- Subscription License: Licensed for the active subscription term specified in your license key.
+
+2. HARDWARE-LOCKED ACTIVATION & RESTRICTIONS
+Each paid license key (QSL1...) is cryptographically signed and hardware-locked to the registered PC's Machine Request Code. You may not reverse-engineer, decompile, tamper with system clocks to extend trials, or redistribute license keys across unauthorized machines.
+
+3. ANNUAL MAINTENANCE CONTRACT (AMC) & SOFTWARE UPDATES
+Initial Single-PC / Multi-PC purchases include 1 year (365 days) of software updates and priority support from the date of issue. After the AMC period expires, offline billing and local data access remain 100% functional forever; however, installing newer software updates requires an active AMC renewal.
+
+4. DATA OWNERSHIP & BACKUPS
+All business, GST, inventory, and party ledger data stored locally in SQLite belongs solely to the Licensee. Licensee is responsible for maintaining regular backups (using the built-in Backup & Restore tool).
+
+5. LIMITATION OF LIABILITY
+The Software is provided "AS IS". GlobalCoreTech LLP shall not be liable for any indirect, incidental, or consequential damages arising from hardware failure, power loss, or unbacked local storage loss.
+
+Support & Licensing: GlobalCoreTech LLP

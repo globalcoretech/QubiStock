@@ -244,6 +244,9 @@ pub const PERMISSION_TABLE: &[CommandPermission] = &[
     CommandPermission { name: "save_debit_note_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "save_expiry_writeoff_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
     CommandPermission { name: "get_expiry_writeoff_report_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "delete_or_archive_item_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "delete_or_archive_party_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
+    CommandPermission { name: "delete_godown_cmd", min_role: MinimumRole::Owner, allowed_while_locked: false, masked_for_staff: false },
 ];
 
 pub const PERMISSION_MATRIX: &[(&str, MinimumRole)] = &[
@@ -319,9 +322,12 @@ pub const PERMISSION_MATRIX: &[(&str, MinimumRole)] = &[
     ("cleanup_accounting_parties_cmd", MinimumRole::Owner),
     ("update_item_cmd", MinimumRole::Owner),
     ("delete_item_cmd", MinimumRole::Owner),
+    ("delete_or_archive_item_cmd", MinimumRole::Owner),
     ("add_ledger_entry_cmd", MinimumRole::Owner),
     ("update_party_cmd", MinimumRole::Owner),
     ("delete_party_cmd", MinimumRole::Owner),
+    ("delete_or_archive_party_cmd", MinimumRole::Owner),
+    ("delete_godown_cmd", MinimumRole::Owner),
     ("add_opening_stock_cmd", MinimumRole::Owner),
     ("add_stock_adjustment_cmd", MinimumRole::Owner),
     ("get_gst_summary_cmd", MinimumRole::Owner),

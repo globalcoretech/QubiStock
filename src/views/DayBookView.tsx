@@ -111,7 +111,11 @@ export const DayBookView: React.FC<DayBookViewProps> = ({
       setPosVouchers(posRes || []);
     } catch (err: any) {
       console.error("DayBook load failed:", err);
-      setError(typeof err === "string" ? err : err?.message || "Day Book लोड करने में त्रुटि");
+      setError(
+        typeof err === "string"
+          ? err
+          : err?.message || (lang === "hi" ? "Day Book लोड करने में त्रुटि" : "Error loading Day Book")
+      );
     } finally {
       setLoading(false);
     }

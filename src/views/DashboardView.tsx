@@ -6,6 +6,7 @@ import {
   View,
   YesterdayComparison,
   TopReceivableParty,
+  PartyBalance,
   LowStockItem,
   BackupStatusInfo,
   SessionUser,
@@ -19,15 +20,10 @@ import { localTodayIso } from "../utils/dateUtils";
 import {
   DuotoneReceipt,
   DuotoneTruck,
-  DuotoneWarehouse,
-  DuotoneBook,
-  DuotoneChart,
   ArrowDownLeft,
-  ArrowUpRight,
   AlertCircle,
   Plus,
   Users,
-  Database,
 } from "../components/icons";
 import qubiIcon from "../assets/qubistock_icon.png";
 import { Pagination } from "../components/Pagination";
@@ -66,6 +62,7 @@ export function DashboardView({
   });
   const [yesterdayComp, setYesterdayComp] = useState<YesterdayComparison | null>(null);
   const [topReceivables, setTopReceivables] = useState<TopReceivableParty[]>([]);
+  const [payables, setPayables] = useState<PartyBalance[]>([]);
   const [lowStockItems, setLowStockItems] = useState<LowStockItem[]>([]);
   const [nearExpiryBatches, setNearExpiryBatches] = useState<NearExpiryBatchInfo[]>([]);
   const [expiredBatches, setExpiredBatches] = useState<ExpiredBatchInfo[]>([]);
@@ -74,9 +71,9 @@ export function DashboardView({
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Tab, filter & pagination state for Attention section
-  const [activeListTab, setActiveListTab] = useState<"receivables" | "low_stock" | "expiring_soon">("receivables");
+  const [activeListTab, setActiveListTab] = useState<"receivables" | "payables" | "low_stock" | "expiring_soon">("receivables");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [pageSize, setPageSize] = useState(6);
   const [listSearch, setListSearch] = useState("");
   const [isAddPartyOpen, setIsAddPartyOpen] = useState(false);
   const [ledgerRemindParty, setLedgerRemindParty] = useState<{
@@ -128,6 +125,16 @@ export function DashboardView({
     } catch (e: any) {
       console.error("get_top_receivables_cmd error:", e);
       errors.push(`Receivables: ${typeof e === "string" ? e : e?.message || String(e)}`);
+    }
+
+    try {
+      const allBalances = await invoke<PartyBalance[]>("get_party_balances_cmd");
+      const supplierDues = (Array.isArray(allBalances) ? allBalances : [])
+        .filter((b) => b.net_balance < 0)
+        .sort((a, b) => Math.abs(b.net_balance) - Math.abs(a.net_balance));
+      setPayables(supplierDues);
+    } catch (e: any) {
+      console.error("get_party_balances_cmd error:", e);
     }
 
     try {
@@ -207,6 +214,9 @@ export function DashboardView({
   const filteredReceivables = topReceivables.filter((p) =>
     p.name.toLowerCase().includes(listSearch.toLowerCase()),
   );
+  const filteredPayables = payables.filter((p) =>
+    p.party_name.toLowerCase().includes(listSearch.toLowerCase()),
+  );
   const filteredLowStock = lowStockItems.filter((i) =>
     i.name.toLowerCase().includes(listSearch.toLowerCase()),
   );
@@ -228,6 +238,8 @@ export function DashboardView({
   const currentList =
     activeListTab === "receivables"
       ? filteredReceivables
+      : activeListTab === "payables"
+      ? filteredPayables
       : activeListTab === "low_stock"
       ? filteredLowStock
       : filteredExpiring;
@@ -235,13 +247,15 @@ export function DashboardView({
   const paginatedList = currentList.slice((page - 1) * pageSize, page * pageSize);
 
   return (
-    <div className="h-full max-h-full flex flex-col justify-between overflow-hidden gap-2.5 text-slate-900 font-body select-none">
+    <div className="h-full max-h-full flex flex-col overflow-hidden gap-1.5 text-slate-900 font-body select-none">
       {/* 1. Top Header: Bada Heading 'आज क्या करना है?' + Shop Name + Backup Chip */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-2.5 sm:p-3 px-4 flex items-center justify-between gap-3 flex-shrink-0">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs py-1.5 px-3.5 flex items-center justify-between gap-3 flex-shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-1 rounded-xl bg-slate-50 border border-slate-100 flex-shrink-0">
-            <img src={qubiIcon} alt="QubiStock" className="w-8 h-8 object-contain flex-shrink-0" />
-          </div>
+          <img
+            src={qubiIcon}
+            alt="QubiStock"
+            className="w-9 h-9 bg-transparent rounded-xl overflow-hidden object-contain flex-shrink-0"
+          />
           <div className="min-w-0">
             <h1 className="font-serif text-lg sm:text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2 truncate">
               <span>{lang === "hi" ? "आज क्या करना है?" : "What would you like to do today?"}</span>
@@ -382,250 +396,20 @@ export function DashboardView({
         </div>
       )}
 
-      {/* 2. Exactly 6 Big Action Cards (2 rows x 3 columns, compact for 1366x768) */}
-      <div className="grid grid-cols-3 gap-2 flex-shrink-0">
-        {/* 1. बिल बनाओ (Sale) */}
-        <button
-          type="button"
-          data-testid="dashboard-new-bill-btn"
-          disabled={isBillBlocked}
-          onClick={() => {
-            if (isBillBlocked) return;
-            onNavigate("Sale");
-          }}
-          className={`group p-2.5 rounded-2xl border transition-all flex items-center gap-3 text-left shadow-xs ${
-            isBillBlocked
-              ? "bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed"
-              : "bg-white hover:bg-emerald-50/30 border-slate-200/90 hover:border-emerald-500/60 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 cursor-pointer"
-          }`}
-        >
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100/80 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-200 flex items-center justify-center flex-shrink-0 shadow-2xs">
-            <DuotoneReceipt size={22} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between">
-              <span className="font-serif font-bold text-sm sm:text-base text-slate-900 group-hover:text-emerald-800 transition-colors truncate">
-                {lang === "hi" ? "बिल बनाओ" : "Create Bill"}
-              </span>
-              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200/80 text-slate-600 shadow-2xs">
-                F8
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {lang === "hi" ? "सामान बेचना" : "Sell goods (Sale)"}
-            </p>
-          </div>
-        </button>
-
-        {/* 2. माल आया (Purchase) */}
-        <button
-          type="button"
-          data-testid="dashboard-stock-in-btn"
-          onClick={() => onNavigate("Purchase")}
-          className="group p-2.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-blue-50/30 hover:border-blue-500/60 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 transition-all duration-200 flex items-center gap-3 text-left shadow-xs cursor-pointer"
-        >
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 border border-blue-100/80 group-hover:bg-blue-600 group-hover:text-white transition-all duration-200 flex items-center justify-center flex-shrink-0 shadow-2xs">
-            <DuotoneTruck size={22} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between">
-              <span className="font-serif font-bold text-sm sm:text-base text-slate-900 group-hover:text-blue-800 transition-colors truncate">
-                {lang === "hi" ? "माल आया" : "Stock In"}
-              </span>
-              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200/80 text-slate-600 shadow-2xs">
-                F9
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {lang === "hi" ? "सामान खरीदना" : "Buy goods (Purchase)"}
-            </p>
-          </div>
-        </button>
-
-        {/* 3. पैसा मिला (Receipt) */}
-        <button
-          type="button"
-          data-testid="tile-payment-receipt"
-          onClick={() => {
-            if (onOpenPayment) onOpenPayment(null, "receipt");
-            else onNavigate("Payment");
-          }}
-          className="group p-2.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-teal-50/30 hover:border-teal-500/60 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 transition-all duration-200 flex items-center gap-3 text-left shadow-xs cursor-pointer"
-        >
-          <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-600 border border-teal-100/80 group-hover:bg-teal-600 group-hover:text-white transition-all duration-200 flex items-center justify-center flex-shrink-0 shadow-2xs">
-            <ArrowDownLeft size={22} strokeWidth={2.5} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <span className="font-serif font-bold text-sm sm:text-base text-slate-900 group-hover:text-teal-800 transition-colors block truncate">
-              {lang === "hi" ? "पैसा मिला" : "Receive Money"}
-            </span>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {lang === "hi" ? "ग्राहक से पैसा आया" : "Payment from customer"}
-            </p>
-          </div>
-        </button>
-
-        {/* 4. पैसा दिया (Payment) */}
-        <button
-          type="button"
-          data-testid="tile-payment-send"
-          onClick={() => {
-            if (onOpenPayment) onOpenPayment(null, "payment");
-            else onNavigate("Payment");
-          }}
-          className="group p-2.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-amber-50/30 hover:border-amber-500/60 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 transition-all duration-200 flex items-center gap-3 text-left shadow-xs cursor-pointer"
-        >
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 border border-amber-100/80 group-hover:bg-amber-600 group-hover:text-white transition-all duration-200 flex items-center justify-center flex-shrink-0 shadow-2xs">
-            <ArrowUpRight size={22} strokeWidth={2.5} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <span className="font-serif font-bold text-sm sm:text-base text-slate-900 group-hover:text-amber-800 transition-colors block truncate">
-              {lang === "hi" ? "पैसा दिया" : "Pay Money"}
-            </span>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {lang === "hi" ? "सप्लायर को पैसा दिया" : "Payment to supplier"}
-            </p>
-          </div>
-        </button>
-
-        {/* 5. स्टॉक देखो (Stock) */}
-        <button
-          type="button"
-          data-testid="tile-stock"
-          onClick={() => onNavigate("Stock")}
-          className="group p-2.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-purple-50/30 hover:border-purple-500/60 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 transition-all duration-200 flex items-center gap-3 text-left shadow-xs cursor-pointer"
-        >
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 border border-purple-100/80 group-hover:bg-purple-600 group-hover:text-white transition-all duration-200 flex items-center justify-center flex-shrink-0 shadow-2xs">
-            <DuotoneWarehouse size={22} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <span className="font-serif font-bold text-sm sm:text-base text-slate-900 group-hover:text-purple-800 transition-colors block truncate">
-              {lang === "hi" ? "स्टॉक देखो" : "View Stock"}
-            </span>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {lang === "hi" ? "गोदाम में कितना माल है" : "Check item inventory"}
-            </p>
-          </div>
-        </button>
-
-        {/* 6. किससे कितना लेना है (Len-Den) */}
-        <button
-          type="button"
-          data-testid="tile-lenden"
-          onClick={() => onNavigate("Len-Den")}
-          className="group p-2.5 rounded-2xl border border-slate-200/90 bg-white hover:bg-rose-50/30 hover:border-rose-500/60 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 transition-all duration-200 flex items-center gap-3 text-left shadow-xs cursor-pointer"
-        >
-          <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 border border-rose-100/80 group-hover:bg-rose-600 group-hover:text-white transition-all duration-200 flex items-center justify-center flex-shrink-0 shadow-2xs">
-            <DuotoneBook size={22} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <span className="font-serif font-bold text-sm sm:text-base text-slate-900 group-hover:text-rose-800 transition-colors block truncate">
-              {lang === "hi" ? "किससे कितना लेना है" : "Who Owes What"}
-            </span>
-            <p className="text-[11px] text-slate-500 font-medium truncate">
-              {lang === "hi" ? "उधारी व बाकी हिसाब" : "Customer balances & khata"}
-            </p>
-          </div>
-        </button>
-      </div>
-
-      {/* 3. Compact Quick Action Strip: Returns (F4/F5), Write-Off (F6), Masters, Reports & Backup */}
-      <div className="flex flex-wrap items-center gap-1.5 flex-shrink-0">
-        <button
-          type="button"
-          data-testid="btn-sales-return"
-          onClick={() => onSwitchPosVoucherMode?.("credit_note")}
-          className="flex-1 min-w-[120px] py-1.5 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-emerald-50/60 text-slate-800 font-semibold text-[11px] shadow-2xs flex items-center justify-center gap-1.5 transition-all hover:border-emerald-300 cursor-pointer"
-        >
-          <span className="truncate">{lang === "hi" ? "बिक्री वापसी" : "Sales Return"}</span>
-          <span className="text-[9px] font-mono font-bold px-1 py-0.2 rounded bg-slate-100 border border-slate-200 text-slate-600">F4</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="btn-purchase-return"
-          onClick={() => onSwitchPosVoucherMode?.("debit_note")}
-          className="flex-1 min-w-[130px] py-1.5 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-blue-50/60 text-slate-800 font-semibold text-[11px] shadow-2xs flex items-center justify-center gap-1.5 transition-all hover:border-blue-300 cursor-pointer"
-        >
-          <span className="truncate">{lang === "hi" ? "खरीद वापसी" : "Purchase Return"}</span>
-          <span className="text-[9px] font-mono font-bold px-1 py-0.2 rounded bg-slate-100 border border-slate-200 text-slate-600">F5</span>
-        </button>
-
-        {!isStaff && (
-          <button
-            type="button"
-            data-testid="btn-expiry-writeoff"
-            onClick={() => onSwitchPosVoucherMode?.("expiry_writeoff")}
-            className="flex-1 min-w-[125px] py-1.5 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-rose-50/60 text-slate-800 font-semibold text-[11px] shadow-2xs flex items-center justify-center gap-1.5 transition-all hover:border-rose-300 cursor-pointer"
-          >
-            <span className="truncate">{lang === "hi" ? "एक्सपायरी राइट-ऑफ" : "Expiry Write-Off"}</span>
-            <span className="text-[9px] font-mono font-bold px-1 py-0.2 rounded bg-slate-100 border border-slate-200 text-slate-600">F6</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          data-testid="btn-add-item"
-          onClick={() => {
-            if (onOpenAddItem) onOpenAddItem();
-            else onNavigate("Items");
-          }}
-          className="flex-1 min-w-[115px] py-1.5 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-[11px] shadow-2xs flex items-center justify-center gap-1.5 transition-all hover:border-slate-300 cursor-pointer"
-        >
-          <Plus size={13} className="text-emerald-700 font-bold flex-shrink-0" />
-          <span className="truncate">{lang === "hi" ? "नया सामान" : "New Item"}</span>
-          <span className="text-[9px] font-mono font-bold px-1 py-0.2 rounded bg-slate-100 border border-slate-200 text-slate-600">F2</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="btn-add-party"
-          onClick={() => setIsAddPartyOpen(true)}
-          className="flex-1 min-w-[115px] py-1.5 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-[11px] shadow-2xs flex items-center justify-center gap-1.5 transition-all hover:border-slate-300 cursor-pointer"
-        >
-          <Users size={13} className="text-blue-700 font-bold flex-shrink-0" />
-          <span className="truncate">
-            {lang === "hi" ? "+ नई पार्टी" : "+ New Party"}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="btn-view-reports"
-          onClick={() => onNavigate("Reports")}
-          className="flex-1 min-w-[95px] py-1.5 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-[11px] shadow-2xs flex items-center justify-center gap-1.5 transition-all hover:border-slate-300 cursor-pointer"
-        >
-          <DuotoneChart size={13} className="text-indigo-700 flex-shrink-0" />
-          <span className="truncate">{lang === "hi" ? "रिपोर्ट" : "Reports"}</span>
-        </button>
-
-        {!isStaff && (
-          <button
-            type="button"
-            data-testid="btn-take-backup"
-            onClick={() => onNavigate("Backup")}
-            className="flex-1 min-w-[95px] py-1.5 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-[11px] shadow-2xs flex items-center justify-center gap-1.5 transition-all hover:border-slate-300 cursor-pointer"
-          >
-            <Database size={13} className="text-amber-700 flex-shrink-0" />
-            <span className="truncate">{lang === "hi" ? "बैकअप" : "Backup"}</span>
-          </button>
-        )}
-      </div>
-
-      {/* 4. Four Compact KPI Cards in 1 Row */}
+      {/* 2. Four Compact KPI Cards in 1 Row */}
       <div className="grid grid-cols-4 gap-2 flex-shrink-0">
         {/* Card 1: आज की बिक्री */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between hover:shadow-sm transition-shadow">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between gap-0.5 hover:shadow-sm transition-shadow">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-bold text-slate-600 truncate">
+            <span className="text-[11px] font-bold text-slate-600 leading-tight">
               {lang === "hi" ? "आज की बिक्री" : "Today's Sales"}
             </span>
             <span className="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0" />
           </div>
-          <div className="text-lg sm:text-xl font-serif font-black text-slate-900 num-tabular tracking-tight">
+          <div className="text-lg sm:text-xl font-serif font-black text-slate-900 num-tabular tracking-tight leading-tight">
             {formatCurrency(stats.today_sales)}
           </div>
-          <div className="text-[10px] text-slate-500 font-semibold truncate">
+          <div className="text-[11px] text-slate-500 font-semibold leading-tight whitespace-normal">
             {yesterdayComp && yesterdayComp.sales_growth_percent !== 0
               ? `${yesterdayComp.sales_growth_percent > 0 ? "+" : ""}${Math.abs(yesterdayComp.sales_growth_percent).toFixed(0)}% ${lang === "hi" ? "कल से" : "vs yesterday"}`
               : (lang === "hi" ? "नकद व उधार" : "Cash & Credit")}
@@ -633,17 +417,17 @@ export function DashboardView({
         </div>
 
         {/* Card 2: आज की खरीदी (माल आया) */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between hover:shadow-sm transition-shadow">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between gap-0.5 hover:shadow-sm transition-shadow">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-bold text-slate-600 truncate">
+            <span className="text-[11px] font-bold text-slate-600 leading-tight">
               {lang === "hi" ? "आज की खरीदी (माल आया)" : "Today's Purchases"}
             </span>
             <span className="w-2 h-2 rounded-full bg-blue-500 flex-shrink-0" />
           </div>
-          <div className="text-lg sm:text-xl font-serif font-black text-slate-900 num-tabular tracking-tight">
+          <div className="text-lg sm:text-xl font-serif font-black text-slate-900 num-tabular tracking-tight leading-tight">
             {isStaff ? "••••••" : formatCurrency(stats.today_purchases)}
           </div>
-          <div className="text-[10px] text-slate-500 font-semibold truncate">
+          <div className="text-[11px] text-slate-500 font-semibold leading-tight whitespace-normal">
             {isStaff
               ? (lang === "hi" ? "केवल व्यवस्थापक" : "Owner only")
               : (lang === "hi"
@@ -652,42 +436,66 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Card 3: बाज़ार से लेना है */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between hover:shadow-sm transition-shadow">
+        {/* Card 3: बाज़ार से लेना है (Clickable -> switches Attention to Receivables) */}
+        <button
+          type="button"
+          data-testid="kpi-to-collect-btn"
+          onClick={() => {
+            setActiveListTab("receivables");
+            setPage(1);
+          }}
+          className={`text-left bg-white border rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between gap-0.5 hover:shadow-sm transition-all cursor-pointer ${
+            activeListTab === "receivables"
+              ? "border-rose-300 ring-1 ring-rose-200"
+              : "border-slate-200/90 hover:border-rose-300"
+          }`}
+        >
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-bold text-slate-600 truncate">
+            <span className="text-[11px] font-bold text-slate-600 leading-tight">
               {lang === "hi" ? "बाज़ार से लेना है" : "To Collect"}
             </span>
             <span className="w-2 h-2 rounded-full bg-rose-500 flex-shrink-0" />
           </div>
-          <div className="text-lg sm:text-xl font-serif font-black text-rose-600 num-tabular tracking-tight">
+          <div className="text-lg sm:text-xl font-serif font-black text-rose-600 num-tabular tracking-tight leading-tight">
             {formatCurrency(totalReceivable)}
           </div>
-          <div className="text-[10px] text-slate-500 font-semibold truncate">
+          <div className="text-[11px] text-slate-500 font-semibold leading-tight whitespace-normal">
             {topReceivables.length} {lang === "hi" ? "खाते बाकी" : "parties"}
           </div>
-        </div>
+        </button>
 
-        {/* Card 4: सप्लायर को देना है */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between hover:shadow-sm transition-shadow">
+        {/* Card 4: सप्लायर को देना है (Clickable -> switches Attention to Payables) */}
+        <button
+          type="button"
+          data-testid="kpi-to-pay-btn"
+          onClick={() => {
+            setActiveListTab("payables");
+            setPage(1);
+          }}
+          className={`text-left bg-white border rounded-2xl p-2 px-3 shadow-xs flex flex-col justify-between gap-0.5 hover:shadow-sm transition-all cursor-pointer ${
+            activeListTab === "payables"
+              ? "border-amber-300 ring-1 ring-amber-200"
+              : "border-slate-200/90 hover:border-amber-300"
+          }`}
+        >
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-bold text-slate-600 truncate">
+            <span className="text-[11px] font-bold text-slate-600 leading-tight">
               {lang === "hi" ? "सप्लायर को देना है" : "To Pay"}
             </span>
             <span className="w-2 h-2 rounded-full bg-amber-500 flex-shrink-0" />
           </div>
-          <div className="text-lg sm:text-xl font-serif font-black text-amber-700 num-tabular tracking-tight">
+          <div className="text-lg sm:text-xl font-serif font-black text-amber-700 num-tabular tracking-tight leading-tight">
             {formatCurrency(totalPayable)}
           </div>
-          <div className="text-[10px] text-slate-500 font-semibold truncate">
-            {lang === "hi" ? "सप्लायर बाकी" : "Supplier due"}
+          <div className="text-[11px] text-slate-500 font-semibold leading-tight whitespace-normal">
+            {payables.length} {lang === "hi" ? "सप्लायर बाकी" : "suppliers due"}
           </div>
-        </div>
+        </button>
       </div>
 
-      {/* 5. 'ध्यान दें' (Attention) Section with Tabs & Compact Table */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs flex flex-col min-h-0 flex-1 overflow-hidden">
-        <div className="p-2 px-4 border-b border-slate-100 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/50">
+      {/* 3. Center (Eye-Level Main Focus): Expanded Attention Action Center */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs flex flex-col min-h-[280px] flex-1 overflow-hidden">
+        <div className="py-1.5 px-4 border-b border-slate-100 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/50">
           <div className="flex items-center gap-3">
             <span className="font-serif font-bold text-xs text-slate-900 flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
@@ -696,6 +504,7 @@ export function DashboardView({
             <div className="flex items-center bg-slate-200/70 p-0.5 rounded-xl">
               <button
                 type="button"
+                data-testid="attention-tab-receivables"
                 onClick={() => {
                   setActiveListTab("receivables");
                   setPage(1);
@@ -706,10 +515,26 @@ export function DashboardView({
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                {lang === "hi" ? "उधारी सूची (लेना है)" : "Receivables"} ({filteredReceivables.length})
+                {lang === "hi" ? "लेना है (उधारी)" : "Receivables"} ({filteredReceivables.length})
               </button>
               <button
                 type="button"
+                data-testid="attention-tab-payables"
+                onClick={() => {
+                  setActiveListTab("payables");
+                  setPage(1);
+                }}
+                className={`px-3 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                  activeListTab === "payables"
+                    ? "bg-white text-amber-800 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {lang === "hi" ? "देना है (सप्लायर)" : "Payables"} ({filteredPayables.length})
+              </button>
+              <button
+                type="button"
+                data-testid="attention-tab-low_stock"
                 onClick={() => {
                   setActiveListTab("low_stock");
                   setPage(1);
@@ -724,6 +549,7 @@ export function DashboardView({
               </button>
               <button
                 type="button"
+                data-testid="attention-tab-expiring_soon"
                 onClick={() => {
                   setActiveListTab("expiring_soon");
                   setPage(1);
@@ -815,7 +641,7 @@ export function DashboardView({
                             : `${row.oldest_debt_days} ${lang === "hi" ? "दिन" : "days"}`}
                         </span>
                       </td>
-                      <td className="py-2 px-3 text-right">
+                      <td className="py-1.5 px-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -855,6 +681,50 @@ export function DashboardView({
                 )}
               </tbody>
             </table>
+          ) : activeListTab === "payables" ? (
+            <table className="w-full text-xs text-left border-collapse">
+              <thead className="bg-slate-50/90 sticky top-0 border-b border-slate-200 text-slate-600 font-bold">
+                <tr>
+                  <th className="py-2 px-3.5">{lang === "hi" ? "सप्लायर" : "Supplier"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "गांव / फोन" : "Village/Phone"}</th>
+                  <th className="py-2 px-3.5 text-right">{lang === "hi" ? "देना बाकी" : "Amount Due"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "कार्रवाई" : "Actions"}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {paginatedList.length > 0 ? (
+                  paginatedList.map((row: any) => (
+                    <tr key={row.party_id} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="py-2 px-3.5 font-bold text-slate-900">
+                        {row.party_name}
+                      </td>
+                      <td className="py-2 px-3 text-slate-500">
+                        {row.village || row.phone || "-"}
+                      </td>
+                      <td className="py-2 px-3.5 text-right font-bold text-amber-700 num-tabular">
+                        {formatCurrency(Math.abs(row.net_balance))}
+                      </td>
+                      <td className="py-1.5 px-3 text-right">
+                        <button
+                          type="button"
+                          data-testid={`dashboard-pay-btn-${row.party_id}`}
+                          onClick={() => onOpenPayment?.(row.party_id, "payment")}
+                          className="px-2.5 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold cursor-pointer"
+                        >
+                          {lang === "hi" ? "भुगतान करें" : "Pay"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4} className="py-5 text-center text-slate-400">
+                      {lang === "hi" ? "सप्लायर का कोई भुगतान बाकी नहीं है" : "No pending supplier dues"}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           ) : activeListTab === "low_stock" ? (
             <table className="w-full text-xs text-left border-collapse">
               <thead className="bg-slate-50/90 sticky top-0 border-b border-slate-200 text-slate-600 font-bold">
@@ -863,6 +733,7 @@ export function DashboardView({
                   <th className="py-2 px-3">{lang === "hi" ? "गोदाम" : "Godown"}</th>
                   <th className="py-2 px-3.5 text-right">{lang === "hi" ? "उपलब्ध / न्यूनतम" : "Stock / Min"}</th>
                   <th className="py-2 px-3 text-center">{lang === "hi" ? "स्थिति" : "Status"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "कार्रवाई" : "Action"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -889,11 +760,21 @@ export function DashboardView({
                             : (lang === "hi" ? "कम स्टॉक" : "Low Stock")}
                         </span>
                       </td>
+                      <td className="py-1.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate("Purchase")}
+                          className="px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold cursor-pointer"
+                          title="F9"
+                        >
+                          {lang === "hi" ? "खरीदें (F9)" : "Reorder (F9)"}
+                        </button>
+                      </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={4} className="py-5 text-center text-slate-400">
+                    <td colSpan={5} className="py-5 text-center text-slate-400">
                       {lang === "hi" ? "सभी सामान पर्याप्त हैं" : "Stock is healthy"}
                     </td>
                   </tr>
@@ -936,7 +817,7 @@ export function DashboardView({
                       <td className="py-2 px-3.5 text-right font-mono font-bold text-slate-800">
                         {(row.qty_base / 1000).toFixed(1)} {row.base_unit}
                       </td>
-                      <td className="py-2 px-3 text-right">
+                      <td className="py-1.5 px-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -980,10 +861,115 @@ export function DashboardView({
           pageSize={pageSize}
           onPageChange={setPage}
           onPageSizeChange={setPageSize}
-          pageSizeOptions={[5, 10]}
+          pageSizeOptions={[6, 10]}
           lang={lang}
           compact
         />
+      </div>
+
+      {/* 4. Bottom: 1 Slim Quick-Actions Dock */}
+      <div
+        data-testid="dashboard-quick-actions-dock"
+        className="bg-white border border-slate-200/90 rounded-2xl p-1.5 px-2.5 shadow-xs flex flex-wrap items-center gap-1.5 flex-shrink-0"
+      >
+        <button
+          type="button"
+          data-testid="dashboard-new-bill-btn"
+          disabled={isBillBlocked}
+          onClick={() => {
+            if (isBillBlocked) return;
+            onNavigate("Sale");
+          }}
+          className={`flex-1 min-w-[115px] py-1.5 px-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+            isBillBlocked
+              ? "bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed"
+              : "bg-emerald-600 hover:bg-emerald-700 border-emerald-700 text-white shadow-2xs cursor-pointer"
+          }`}
+        >
+          <DuotoneReceipt size={15} />
+          <span className="truncate">{lang === "hi" ? "बिल बनाओ" : "Create Bill"}</span>
+          <span className="text-[9px] font-mono px-1 rounded bg-white/20">F8</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="dashboard-stock-in-btn"
+          onClick={() => onNavigate("Purchase")}
+          className="flex-1 min-w-[110px] py-1.5 px-2.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-blue-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+        >
+          <DuotoneTruck size={15} />
+          <span className="truncate">{lang === "hi" ? "माल आया" : "Stock In"}</span>
+          <span className="text-[9px] font-mono px-1 rounded bg-white border border-blue-200 text-blue-700">F9</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="btn-sales-return"
+          onClick={() => onSwitchPosVoucherMode?.("credit_note")}
+          className="flex-1 min-w-[115px] py-1.5 px-2 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-emerald-50 text-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer"
+        >
+          <span className="truncate">{lang === "hi" ? "बिक्री वापसी" : "Sales Return"}</span>
+          <span className="text-[9px] font-mono font-bold px-1 rounded bg-white border border-slate-200 text-slate-600">F4</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="btn-purchase-return"
+          onClick={() => onSwitchPosVoucherMode?.("debit_note")}
+          className="flex-1 min-w-[125px] py-1.5 px-2 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50 text-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer"
+        >
+          <span className="truncate">{lang === "hi" ? "खरीद वापसी" : "Purchase Return"}</span>
+          <span className="text-[9px] font-mono font-bold px-1 rounded bg-white border border-slate-200 text-slate-600">F5</span>
+        </button>
+
+        {!isStaff && (
+          <button
+            type="button"
+            data-testid="btn-expiry-writeoff"
+            onClick={() => onSwitchPosVoucherMode?.("expiry_writeoff")}
+            className="flex-1 min-w-[105px] py-1.5 px-2 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-rose-50 text-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer"
+          >
+            <span className="truncate">{lang === "hi" ? "राइट-ऑफ" : "Write-Off"}</span>
+            <span className="text-[9px] font-mono font-bold px-1 rounded bg-white border border-slate-200 text-slate-600">F6</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="tile-payment-receipt"
+          onClick={() => {
+            if (onOpenPayment) onOpenPayment(null, "receipt");
+            else onNavigate("Payment");
+          }}
+          className="flex-1 min-w-[115px] py-1.5 px-2 rounded-xl border border-teal-200 bg-teal-50/60 hover:bg-teal-100 text-teal-900 text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+        >
+          <ArrowDownLeft size={13} strokeWidth={2.5} />
+          <span className="truncate">{lang === "hi" ? "पैसा मिला / दिया" : "Receive / Pay"}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="btn-add-item"
+          onClick={() => {
+            if (onOpenAddItem) onOpenAddItem();
+            else onNavigate("Items");
+          }}
+          className="flex-1 min-w-[105px] py-1.5 px-2 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer"
+        >
+          <Plus size={12} className="text-emerald-700 flex-shrink-0" />
+          <span className="truncate">{lang === "hi" ? "नया सामान" : "New Item"}</span>
+          <span className="text-[9px] font-mono font-bold px-1 rounded bg-white border border-slate-200 text-slate-600">F2</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="btn-add-party"
+          onClick={() => setIsAddPartyOpen(true)}
+          className="flex-1 min-w-[100px] py-1.5 px-2 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer"
+        >
+          <Users size={12} className="text-blue-700 flex-shrink-0" />
+          <span className="truncate">{lang === "hi" ? "+ नई पार्टी" : "+ New Party"}</span>
+        </button>
       </div>
 
       {/* Add Party Modal from Quick Action */}

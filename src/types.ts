@@ -369,6 +369,7 @@ export interface Party {
   phone: string | null;
   address?: string | null;
   state_code?: string | null;
+  is_active?: number;
 }
 
 export interface PartyBalance {
@@ -556,6 +557,8 @@ export interface ProfitReport {
   total_profit_without_gst: number;
   total_gross_sale: number;
   total_gross_profit: number;
+  writeoff_loss?: number;
+  net_profit_after_writeoffs?: number;
 }
 
 export interface SearchableOption {
@@ -984,3 +987,14 @@ export interface LicenseStatus {
   clock_tampered: boolean;
   message: string;
 }
+
+export interface MasterDeleteResult {
+  action: "deleted" | "archived";
+  message: string;
+}
+
+export type ProFeatureId =
+  | "mobile_live_sync"
+  | "google_drive_backup"
+  | "gstr_json_export"
+  | "bulk_whatsapp_broadcast";

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Party, Feedback, SessionUser } from "../types";
+import { Party, Feedback, SessionUser, MasterDeleteResult } from "../types";
 import { Translations, Language } from "../i18n";
 import { AddPartyModal } from "../components/AddPartyModal";
 import { EditPartyModal } from "../components/EditPartyModal";
@@ -33,6 +33,7 @@ export function PartiesView({
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState<string>("all");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [pendingArchiveParty, setPendingArchiveParty] = useState<Party | null>(null);
   const [isCleaning, setIsCleaning] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
@@ -94,6 +95,26 @@ export function PartiesView({
     (currentPage - 1) * pageSize,
     currentPage * pageSize
   );
+
+  const handleDeleteOrArchiveParty = async (p: Party, archiveIfUsed = false) => {
+    setPendingArchiveParty(null);
+    try {
+      const res = await invoke<MasterDeleteResult>("delete_or_archive_party_cmd", {
+        id: p.id,
+        archiveIfUsed,
+      });
+      setFeedback({ message: res.message, isError: false });
+      await loadParties();
+      if (onRefresh) onRefresh();
+    } catch (e: any) {
+      const msg = typeof e === "string" ? e : e?.message || String(e);
+      if (!archiveIfUsed && msg.toLowerCase().includes("transaction")) {
+        setPendingArchiveParty(p);
+      } else {
+        setFeedback({ message: msg, isError: true });
+      }
+    }
+  };
 
   return (
     <div className="h-full flex flex-col min-h-0 space-y-2.5">
@@ -218,7 +239,27 @@ export function PartiesView({
                       ? t.common.supplier
                       : t.parties.both;
 
-                  return (
+                  const handleDeleteOrArchiveParty = async (p: Party, archiveIfUsed = false) => {
+    setPendingArchiveParty(null);
+    try {
+      const res = await invoke<MasterDeleteResult>("delete_or_archive_party_cmd", {
+        id: p.id,
+        archiveIfUsed,
+      });
+      setFeedback({ message: res.message, isError: false });
+      await loadParties();
+      if (onRefresh) onRefresh();
+    } catch (e: any) {
+      const msg = typeof e === "string" ? e : e?.message || String(e);
+      if (!archiveIfUsed && msg.toLowerCase().includes("transaction")) {
+        setPendingArchiveParty(p);
+      } else {
+        setFeedback({ message: msg, isError: true });
+      }
+    }
+  };
+
+  return (
                     <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-2 px-3 font-mono text-slate-400 text-[11px]">
                         {p.id}
@@ -278,6 +319,17 @@ export function PartiesView({
                               <History size={13} strokeWidth={1.75} />
                               <span>{lang === "hi" ? "इतिहास" : "History"}</span>
                             </button>
+                            {p.id !== 1 && (
+                              <button
+                                type="button"
+                                data-testid={`delete-party-btn-${p.id}`}
+                                onClick={() => handleDeleteOrArchiveParty(p, false)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded border border-slate-200 hover:border-rose-200 transition-colors text-[11px] font-medium cursor-pointer"
+                                title={lang === "hi" ? "हटाएं / निष्क्रिय करें" : "Delete / Archive"}
+                              >
+                                <Trash2 size={13} strokeWidth={1.75} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       )}
@@ -288,6 +340,36 @@ export function PartiesView({
             </tbody>
           </table>
         </div>
+
+        {pendingArchiveParty && (
+          <div
+            data-testid="archive-party-confirm-banner"
+            className="p-2.5 px-3 bg-amber-50 border-t border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+          >
+            <span className="font-semibold">
+              {lang === "hi"
+                ? `'${pendingArchiveParty.name}' के पुराने बिल/लेनदेन मौजूद हैं। क्या आप इसे निष्क्रिय (Archive) करना चाहते हैं?`
+                : `'${pendingArchiveParty.name}' has existing transactions and cannot be deleted. Archive (deactivate) it instead?`}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingArchiveParty(null)}
+                className="px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 font-bold cursor-pointer"
+              >
+                {lang === "hi" ? "रद्द करें" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-archive-party-btn"
+                onClick={() => handleDeleteOrArchiveParty(pendingArchiveParty, true)}
+                className="px-3 py-1 rounded bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+              >
+                {lang === "hi" ? "निष्क्रिय करें (Archive)" : "Deactivate / Archive"}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Pagination at bottom */}
         <Pagination

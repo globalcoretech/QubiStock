@@ -359,12 +359,12 @@ describe("Auth & Role Security Frontend Tests", () => {
         );
       });
 
-      // Owner "Masters & Setup" count is 8
+      // Owner "Masters & Setup" button shows Alt+9 shortcut
       const ownerMoreBtn = Array.from(container.querySelectorAll("button")).find((b) =>
         b.getAttribute("data-testid") === "nav-More" || b.textContent?.includes("मास्टर्स व सेटिंग्स")
       );
       expect(ownerMoreBtn).toBeTruthy();
-      expect(ownerMoreBtn?.textContent).toContain("8");
+      expect(ownerMoreBtn?.textContent).toContain("Alt+9");
 
       // Open flyout for Owner
       await act(async () => {
@@ -387,12 +387,12 @@ describe("Auth & Role Security Frontend Tests", () => {
         );
       });
 
-      // Staff "Masters & Setup" count is 3
+      // Staff "Masters & Setup" button shows Alt+9 shortcut
       const staffMoreBtn = Array.from(container.querySelectorAll("button")).find((b) =>
         b.getAttribute("data-testid") === "nav-More" || b.textContent?.includes("मास्टर्स व सेटिंग्स")
       );
       expect(staffMoreBtn).toBeTruthy();
-      expect(staffMoreBtn?.textContent).toContain("3");
+      expect(staffMoreBtn?.textContent).toContain("Alt+9");
 
       // Open flyout for Staff
       await act(async () => {

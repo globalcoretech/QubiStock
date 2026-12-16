@@ -105,7 +105,7 @@ export function PrinterSetupView({
     try {
       await onSave(updated);
       setFeedback({
-        message: "सेव हो गया",
+        message: lang === "hi" ? "सेव हो गया" : "Saved",
         isError: false,
       });
     } catch (err: any) {
@@ -215,7 +215,7 @@ export function PrinterSetupView({
       const errMsg = typeof err === "string" ? err : err?.message || JSON.stringify(err);
       setLastPrintResult({
         success: false,
-        message: "प्रिंटर से संपर्क नहीं हो सका।",
+        message: lang === "hi" ? "प्रिंटर से संपर्क नहीं हो सका।" : "Unable to contact printer.",
         printer_used: selectedPrinter || "Unknown",
         method_used: activeMode,
         raw_error: errMsg,
@@ -247,10 +247,12 @@ export function PrinterSetupView({
           </div>
           <div>
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              प्रिंटर सेटअप (Printer Setup)
+              {lang === "hi" ? "प्रिंटर सेटअप" : "Printer Setup"}
             </h1>
             <p className="text-xs text-slate-500 font-medium mt-0.5">
-              प्रिंटर चयन, कागज़ का आकार (A4/A5/A6), और मार्जिन अलाइनमेंट सेट करें
+              {lang === "hi"
+                ? "प्रिंटर चयन, कागज़ का आकार (A4/A5/A6), और मार्जिन अलाइनमेंट सेट करें"
+                : "Configure printer selection, paper size (A4/A5/A6/80mm), and margin alignment"}
             </p>
           </div>
         </div>
@@ -261,10 +263,10 @@ export function PrinterSetupView({
             onClick={fetchPrinters}
             disabled={loadingPrinters}
             className="btn-secondary text-xs py-2 px-3 flex items-center gap-1.5"
-            title="प्रिंटर सूची रिफ्रेश करें"
+            title={lang === "hi" ? "प्रिंटर सूची रिफ्रेश करें" : "Refresh printer list"}
           >
             <RefreshCw size={14} className={loadingPrinters ? "animate-spin" : ""} />
-            <span>रिफ्रेश</span>
+            <span>{lang === "hi" ? "रिफ्रेश" : "Refresh"}</span>
           </button>
 
           <button

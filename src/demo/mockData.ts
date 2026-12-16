@@ -1090,4 +1090,6 @@ export const DEMO_PROFIT_REPORT: ProfitReport = {
   total_profit_without_gst: 143502,
   total_gross_sale: 11334500,
   total_gross_profit: 814500,
+  writeoff_loss: 25000,
+  net_profit_after_writeoffs: 118502,
 };

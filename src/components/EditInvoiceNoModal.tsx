@@ -59,22 +59,26 @@ export function EditInvoiceNoModal({
       setNewInvoiceNo(upper);
       const trimmed = upper.trim();
       if (trimmed.length > 16) {
-        setErrorMsg("बिल नंबर 16 अक्षरों से अधिक नहीं हो सकता / Max 16 characters");
+        setErrorMsg(lang === "hi" ? "बिल नंबर 16 अक्षरों से अधिक नहीं हो सकता" : "Max 16 characters allowed");
       } else if (!/^[A-Z0-9\/\-]*$/.test(trimmed)) {
-        setErrorMsg("केवल A-Z, 0-9, '/', '-' मान्य हैं / Only A-Z, 0-9, '/', '-' allowed");
+        setErrorMsg(lang === "hi" ? "केवल A-Z, 0-9, '/', '-' मान्य हैं" : "Only A-Z, 0-9, '/', '-' allowed");
       } else {
         setErrorMsg("");
       }
 
       if (trimmed && !/^[A-Z0-9]+\/\d{2}-\d{2}\/\d{4,}$/.test(trimmed)) {
-        setWarningMsg("मानक प्रारूप से अलग है (जैसे KK/26-27/0001) / Non-standard series format");
+        setWarningMsg(
+          lang === "hi"
+            ? "मानक प्रारूप से अलग है (जैसे KK/26-27/0001)"
+            : "Non-standard series format (e.g. KK/26-27/0001)"
+        );
       } else {
         setWarningMsg("");
       }
     } else {
       setNewInvoiceNo(val);
       if (val.trim().length > 30) {
-        setErrorMsg("सप्लायर बिल नंबर 30 अक्षरों से अधिक नहीं हो सकता / Max 30 characters");
+        setErrorMsg(lang === "hi" ? "सप्लायर बिल नंबर 30 अक्षरों से अधिक नहीं हो सकता" : "Max 30 characters allowed");
       } else {
         setErrorMsg("");
       }
@@ -89,14 +93,18 @@ export function EditInvoiceNoModal({
     if (!cleanNo) {
       setErrorMsg(
         billType === "sale"
-          ? "नया बिल नंबर आवश्यक है / Invoice number required"
-          : "सप्लायर का बिल नंबर आवश्यक है / Supplier invoice number required"
+          ? lang === "hi"
+            ? "नया बिल नंबर आवश्यक है"
+            : "Invoice number is required"
+          : lang === "hi"
+          ? "सप्लायर का बिल नंबर आवश्यक है"
+          : "Supplier invoice number is required"
       );
       return;
     }
 
     if (!cleanReason) {
-      setErrorMsg("परिवर्तन का कारण लिखना आवश्यक है / Reason is required");
+      setErrorMsg(lang === "hi" ? "परिवर्तन का कारण लिखना आवश्यक है" : "Reason is required");
       return;
     }
 
@@ -182,8 +190,12 @@ export function EditInvoiceNoModal({
           <div>
             <label className="block text-xs font-bold text-ink mb-1">
               {billType === "sale"
-                ? "नया बिल नंबर (New Invoice No.) *"
-                : "सप्लायर का बिल नंबर (Supplier Invoice No.) *"}
+                ? lang === "hi"
+                  ? "नया बिल नंबर *"
+                  : "New Invoice No. *"
+                : lang === "hi"
+                ? "सप्लायर का बिल नंबर *"
+                : "Supplier Invoice No. *"}
             </label>
             <input
               type="text"
@@ -196,15 +208,19 @@ export function EditInvoiceNoModal({
             />
             <span className="text-[11px] text-muted">
               {billType === "sale"
-                ? "अधिकतम 16 अक्षर (A-Z, 0-9, /, -)"
-                : "सप्लायर द्वारा दिया गया बिल नंबर (अधिकतम 30 अक्षर)"}
+                ? lang === "hi"
+                  ? "अधिकतम 16 अक्षर (A-Z, 0-9, /, -)"
+                  : "Max 16 characters (A-Z, 0-9, /, -)"
+                : lang === "hi"
+                ? "सप्लायर द्वारा दिया गया बिल नंबर (अधिकतम 30 अक्षर)"
+                : "Supplier invoice number (Max 30 characters)"}
             </span>
           </div>
 
           {billType === "purchase" && (
             <div>
               <label className="block text-xs font-bold text-ink mb-1">
-                सप्लायर बिल तारीख (Supplier Invoice Date)
+                {lang === "hi" ? "सप्लायर बिल तारीख" : "Supplier Invoice Date"}
               </label>
               <input
                 type="date"

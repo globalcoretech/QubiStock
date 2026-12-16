@@ -8554,3 +8554,372 @@ fn test_v020_offline_ed25519_license_system() {
     assert_eq!(sub_expired.status, "expired");
     assert!(!sub_expired.updates_allowed);
 }
+
+#[test]
+fn test_v021_safe_master_deletion_archive_and_active_pos_filter() {
+    use crate::commands::{
+        add_item_with_min_stock_inner, add_party_inner, delete_godown_inner,
+        delete_or_archive_item_inner, delete_or_archive_party_inner, get_items_filtered_inner,
+        get_parties_filtered_inner,
+    };
+    use crate::invoice::{save_invoice, InvoiceLine, InvoicePayload};
+
+    let mut conn = init_db(":memory:").unwrap();
+
+    // 1. Create unused item, unused party, unused godown -> all hard delete cleanly
+    let unused_item = add_item_with_min_stock_inner(
+        &conn,
+        "Unused Seed".to_string(),
+        None,
+        None,
+        Some(0),
+        "kg".to_string(),
+        None,
+        None,
+    )
+    .unwrap();
+    let res_item = delete_or_archive_item_inner(&mut conn, unused_item, false, "Owner").unwrap();
+    assert_eq!(res_item.action, "deleted");
+    assert!(get_items_filtered_inner(&conn, true)
+        .unwrap()
+        .iter()
+        .all(|i| i.id != unused_item));
+
+    let unused_party = add_party_inner(
+        &conn,
+        "Unused Farmer",
+        "customer",
+        "unregistered",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let res_party = delete_or_archive_party_inner(&mut conn, unused_party, false, "Owner").unwrap();
+    assert_eq!(res_party.action, "deleted");
+    assert!(get_parties_filtered_inner(&conn, "", true)
+        .unwrap()
+        .iter()
+        .all(|p| p.id != unused_party));
+
+    conn.execute("INSERT OR IGNORE INTO godowns (id, name) VALUES (1, 'Main Godown')", [])
+        .unwrap();
+    conn.execute("INSERT INTO godowns (name) VALUES ('Temp Godown')", [])
+        .unwrap();
+    let unused_gd = conn.last_insert_rowid();
+    let res_gd = delete_godown_inner(&mut conn, unused_gd, "Owner").unwrap();
+    assert_eq!(res_gd.action, "deleted");
+
+    // Default godown (1) and Cash Sale (1) are protected
+    assert!(delete_godown_inner(&mut conn, 1, "Owner").is_err());
+    assert!(delete_or_archive_party_inner(&mut conn, 1, true, "Owner").is_err());
+
+    // 2. Create transacted item + party -> hard delete blocked, archive succeeds, hidden from active POS
+    let used_item = add_item_with_min_stock_inner(
+        &conn,
+        "Used Urea".to_string(),
+        None,
+        Some("31021000".to_string()),
+        Some(5000),
+        "bag".to_string(),
+        Some("taxable".to_string()),
+        None,
+    )
+    .unwrap();
+    let used_party = add_party_inner(
+        &conn,
+        "Used Supplier",
+        "supplier",
+        "unregistered",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "PUR-V021-1".to_string(),
+            date: "2026-12-01".to_string(),
+            party_id: used_party,
+            godown_id: 1,
+            type_: "purchase".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 100000,
+            shop_state: Some("23".to_string()),
+            supplier_invoice_no: Some("SUP-V021-1".to_string()),
+            supplier_invoice_date: Some("2026-12-01".to_string()),
+            lines: vec![InvoiceLine {
+                item_id: used_item,
+                qty: 1000,
+                unit: "bag".to_string(),
+                rate: 100000,
+                taxable: 100000,
+                cgst: 0,
+                sgst: 0,
+                igst: 0,
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    // Hard delete without archive_if_used must fail
+    assert!(delete_or_archive_item_inner(&mut conn, used_item, false, "Owner").is_err());
+    assert!(delete_or_archive_party_inner(&mut conn, used_party, false, "Owner").is_err());
+
+    // Archive succeeds and hides from active POS queries (include_inactive = false)
+    let arch_item = delete_or_archive_item_inner(&mut conn, used_item, true, "Owner").unwrap();
+    assert_eq!(arch_item.action, "archived");
+    assert!(get_items_filtered_inner(&conn, false)
+        .unwrap()
+        .iter()
+        .all(|i| i.id != used_item));
+    assert!(get_items_filtered_inner(&conn, true)
+        .unwrap()
+        .iter()
+        .any(|i| i.id == used_item && i.is_active == Some(0)));
+
+    let arch_party = delete_or_archive_party_inner(&mut conn, used_party, true, "Owner").unwrap();
+    assert_eq!(arch_party.action, "archived");
+    assert!(get_parties_filtered_inner(&conn, "", false)
+        .unwrap()
+        .iter()
+        .all(|p| p.id != used_party));
+    assert!(get_parties_filtered_inner(&conn, "", true)
+        .unwrap()
+        .iter()
+        .any(|p| p.id == used_party && p.is_active == Some(0)));
+}
+
+#[test]
+fn test_reports_deduct_returns_writeoffs_and_bill_discount() {
+    use crate::commands::{
+        get_gst_summary_inner, get_hsn_summary_inner, get_item_parties_report_inner,
+        get_party_items_report_inner, get_profit_report_inner, get_purchase_register_inner,
+        get_sales_gst_mode_profit_report_inner, get_sales_register_inner,
+    };
+    use crate::invoice::{
+        save_credit_note_inner, save_debit_note_inner, save_expiry_writeoff_inner, save_invoice,
+        ExpiryWriteOffPayload, InvoiceLine, InvoicePayload, NotePayload,
+    };
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, name, category, hsn, base_unit, gst_rate, is_active)
+         VALUES (10, 'Test Fertilizer', 'fertilizer', '', 'bag', 5000, 1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO parties (id, name, type, category, gstin, is_active)
+         VALUES (10, 'Reg Supplier', 'supplier', 'regular', '23AAAAA0000A1Z5', 1),
+                (11, 'Cust One', 'customer', 'unregistered', NULL, 1)",
+        [],
+    )
+    .unwrap();
+
+    // 1. Purchase 10 bags @ 250.00 (taxable 250,000, GST 12,500), empty supplier_invoice_no ""
+    let pur_no = "PUR/26-27/0100".to_string();
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: pur_no.clone(),
+            date: "2026-12-10".to_string(),
+            party_id: 10,
+            godown_id: 1,
+            type_: "purchase".to_string(),
+            payment_mode: "credit".to_string(),
+            paid_amount: 0,
+            shop_state: Some("23".to_string()),
+            supplier_invoice_no: Some("".to_string()),
+            supplier_invoice_date: Some("2026-12-10".to_string()),
+            lines: vec![InvoiceLine {
+                item_id: 10,
+                qty: 10_000,
+                unit: "bag".to_string(),
+                rate: 25_000,
+                taxable: 250_000,
+                cgst: 6_250,
+                sgst: 6_250,
+                igst: 0,
+                batch_no: Some("B-100".to_string()),
+                expiry: Some("2027-12-31".to_string()),
+            }],
+        },
+    )
+    .unwrap();
+
+    // 2. Debit Note: return 2 bags (taxable 50,000, GST 2,500)
+    save_debit_note_inner(
+        &mut conn,
+        NotePayload {
+            invoice_no: None,
+            date: "2026-12-11".to_string(),
+            party_id: 10,
+            godown_id: 1,
+            original_invoice_no: Some(pur_no.clone()),
+            reason: Some("Damaged bags".to_string()),
+            shop_state: Some("23".to_string()),
+            lines: vec![InvoiceLine {
+                item_id: 10,
+                qty: 2_000,
+                unit: "bag".to_string(),
+                rate: 25_000,
+                taxable: 50_000,
+                cgst: 1_250,
+                sgst: 1_250,
+                igst: 0,
+                batch_no: Some("B-100".to_string()),
+                expiry: None,
+            }],
+        },
+        Some("owner"),
+    )
+    .unwrap();
+
+    // 3. Sale 5 bags @ 350.00 (taxable 175,000, GST 8,750), then apply bill_discount 5,000 => saved total 178,750
+    let sale_no = "KK/26-27/0100".to_string();
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: sale_no.clone(),
+            date: "2026-12-12".to_string(),
+            party_id: 11,
+            godown_id: 1,
+            type_: "sale".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 178_750,
+            shop_state: Some("23".to_string()),
+            supplier_invoice_no: None,
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 10,
+                qty: 5_000,
+                unit: "bag".to_string(),
+                rate: 35_000,
+                taxable: 175_000,
+                cgst: 4_375,
+                sgst: 4_375,
+                igst: 0,
+                batch_no: Some("B-100".to_string()),
+                expiry: None,
+            }],
+        },
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE sales SET total_amount = 178750 WHERE invoice_no = ?1",
+        rusqlite::params![&sale_no],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO invoice_print_log (invoice_no, bill_mode, printed_at) VALUES (?1, 'WITHOUT_GST', '2026-12-12T10:00:00')",
+        rusqlite::params![&sale_no],
+    )
+    .unwrap();
+
+    // 4. Credit Note: customer returns 1 bag (taxable 35,000, GST 1,750)
+    save_credit_note_inner(
+        &mut conn,
+        NotePayload {
+            invoice_no: None,
+            date: "2026-12-13".to_string(),
+            party_id: 11,
+            godown_id: 1,
+            original_invoice_no: Some(sale_no.clone()),
+            reason: Some("Customer return".to_string()),
+            shop_state: Some("23".to_string()),
+            lines: vec![InvoiceLine {
+                item_id: 10,
+                qty: 1_000,
+                unit: "bag".to_string(),
+                rate: 35_000,
+                taxable: 35_000,
+                cgst: 875,
+                sgst: 875,
+                igst: 0,
+                batch_no: Some("B-100".to_string()),
+                expiry: None,
+            }],
+        },
+        Some("owner"),
+    )
+    .unwrap();
+
+    // 5. Expiry Write-Off: 1 bag from B-100 (cost 25,000)
+    save_expiry_writeoff_inner(
+        &mut conn,
+        ExpiryWriteOffPayload {
+            writeoff_no: None,
+            date: "2026-12-14".to_string(),
+            godown_id: 1,
+            item_id: 10,
+            batch_no: Some("B-100".to_string()),
+            expiry: Some("2027-12-31".to_string()),
+            qty: 1_000,
+            unit: "bag".to_string(),
+            reason: Some("Torn & expired".to_string()),
+        },
+        Some("owner"),
+    )
+    .unwrap();
+
+    // Verify Purchase & Sales Registers
+    let pur_reg = get_purchase_register_inner(&conn, "2026-12-01", "2026-12-31", Some("23")).unwrap();
+    assert_eq!(pur_reg.total_taxable, 200_000);
+    assert_eq!(pur_reg.grand_total, 210_000);
+    assert!(pur_reg.entries.iter().any(|e| e.status.as_deref() == Some("debit_note") && e.total == -52_500));
+
+    let sale_reg = get_sales_register_inner(&conn, "2026-12-01", "2026-12-31", Some("23")).unwrap();
+    assert_eq!(sale_reg.total_taxable, 140_000);
+    assert_eq!(sale_reg.grand_total, 142_000);
+    assert!(sale_reg.entries.iter().any(|e| e.status.as_deref() == Some("credit_note") && e.total == -36_750));
+
+    // Verify GST Summary
+    let gst = get_gst_summary_inner(&conn, "2026-12-01", "2026-12-31", Some("23")).unwrap();
+    assert_eq!(gst.output_taxable, 140_000);
+    assert_eq!(gst.output_total_gst, 7_000);
+    assert_eq!(gst.input_taxable_eligible, 200_000);
+    assert_eq!(gst.input_total_gst, 10_000);
+    assert_eq!(gst.net_total_payable, -3_000);
+
+    // Verify HSN Summary (deducts credit notes + neutral NO_HSN code)
+    let hsn = get_hsn_summary_inner(&conn, "2026-12-01", "2026-12-31", Some("23")).unwrap();
+    assert_eq!(hsn.items.len(), 1);
+    assert_eq!(hsn.items[0].hsn, "NO_HSN");
+    assert_eq!(hsn.items[0].total_qty, 4_000);
+    assert_eq!(hsn.total_taxable, 140_000);
+    assert_eq!(hsn.total_tax, 7_000);
+
+    // Verify Profit Report (deducts credit notes + includes writeoff_loss)
+    let profit = get_profit_report_inner(&conn, "2026-12-01", "2026-12-31").unwrap();
+    assert_eq!(profit.items[0].qty_sold, 4_000);
+    assert_eq!(profit.total_taxable_sale, 140_000);
+    assert_eq!(profit.total_cost, 100_000);
+    assert_eq!(profit.total_profit_without_gst, 40_000);
+    assert_eq!(profit.writeoff_loss, 25_000);
+    assert_eq!(profit.net_profit_after_writeoffs, 15_000);
+
+    // Verify Sales GST Mode Profit Report (deducts credit note + diff_vs_printed_total accounts for bill_discount)
+    let gst_mode = get_sales_gst_mode_profit_report_inner(&conn, "2026-12-01", "2026-12-31").unwrap();
+    let without_grp = gst_mode.groups.iter().find(|g| g.group_key == "WITHOUT_GST").unwrap();
+    assert_eq!(without_grp.taxable_sales, 140_000);
+    assert_eq!(without_grp.gst_collected, 7_000);
+    assert_eq!(without_grp.bill_total, 142_000);
+    assert_eq!(without_grp.diff_vs_printed_total, 7_000);
+
+    // Verify Item-Parties & Party-Items (net of returns + empty supplier_invoice_no fallback)
+    let ip_pur = get_item_parties_report_inner(&conn, 10, "2026-12-01", "2026-12-31", "purchased_from").unwrap();
+    assert_eq!(ip_pur.total_qty, 8_000);
+    assert_eq!(ip_pur.total_taxable, 200_000);
+    assert!(ip_pur.parties[0].bills.iter().any(|b| b.invoice_no == "PUR/26-27/0100"));
+
+    let pi_sold = get_party_items_report_inner(&conn, 11, "2026-12-01", "2026-12-31", "sold_to").unwrap();
+    assert_eq!(pi_sold.total_qty, 4_000);
+    assert_eq!(pi_sold.total_taxable, 140_000);
+}
+

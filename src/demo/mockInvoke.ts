@@ -441,6 +441,13 @@ export function setupDemoMocks() {
 
       case "get_sales_gst_mode_profit_report_cmd":
         return {
+          total_bill_amount: 11800000,
+          total_bills_count: 10,
+          total_taxable_sales: 10000000,
+          total_gst_collected: 1800000,
+          total_profit: 1900000,
+          total_profit_margin_pct: 19.0,
+          total_diff_vs_printed_total: 540000,
           groups: [
             {
               group_name: "WITH_GST",
@@ -614,11 +621,11 @@ export function setupDemoMocks() {
         return {
           lastBackupTime: mockSettings.lastBackupTime || new Date().toISOString(),
           isBackupRecent: true,
-          formattedChipText: "आखिरी बैकअप: आज 11:30 ✓",
+          formattedChipText: "Last Backup: Today 11:30 ✓",
           primaryFolder: mockSettings.backupFolder || "C:\\Users\\user\\Documents\\KrishiBackup",
           secondaryFolder: mockSettings.secondaryBackupFolder || null,
-          primaryFreeSpace: "C: पर 124 GB खाली",
-          secondaryFreeSpace: mockSettings.secondaryBackupFolder ? "D: पर 58 GB खाली" : null,
+          primaryFreeSpace: "124 GB free on C:",
+          secondaryFreeSpace: mockSettings.secondaryBackupFolder ? "58 GB free on D:" : null,
           isSameDriveAsDb: !mockSettings.secondaryBackupFolder,
           last_backup_time: mockSettings.lastBackupTime || new Date().toISOString(),
           is_recent: true,
@@ -916,6 +923,38 @@ export function setupDemoMocks() {
           message: "License activated successfully!",
         };
       }
+
+      case "delete_or_archive_item_cmd": {
+        const id = Number(payload?.id);
+        store.items = store.items.filter((i) => i.id !== id);
+        return { action: "deleted", message: "Item deleted." };
+      }
+
+      case "delete_or_archive_party_cmd": {
+        const id = Number(payload?.id);
+        store.parties = store.parties.filter((p) => p.id !== id);
+        return { action: "deleted", message: "Party deleted." };
+      }
+
+      case "delete_godown_cmd": {
+        const id = Number(payload?.id);
+        store.godowns = store.godowns.filter((g) => g.id !== id);
+        return { action: "deleted", message: "Godown deleted." };
+      }
+
+      case "export_invoice_pdf_cmd":
+        return {
+          success: true,
+          pdf_path: `C:\\Temp\\${payload?.invoiceNo || "Ledger_Demo"}.pdf`,
+          message: "PDF generated (Demo Mode).",
+        };
+
+      case "copy_file_to_clipboard_cmd":
+        return true;
+
+      case "open_file_in_explorer_cmd":
+      case "open_external_url_cmd":
+        return true;
 
       default:
         console.warn(`[mockInvoke] Unhandled command: ${cmd}`, payload);

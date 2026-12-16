@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppSettings, BackupInfo, BackupResult, BackupStatusInfo, RestoreResult } from "../types";
+import { AppSettings, BackupInfo, BackupResult, BackupStatusInfo, RestoreResult, ProFeatureId } from "../types";
 import { Translations, Language } from "../i18n";
 import { Database, HardDrive, AlertCircle, Check, RefreshCw, FolderOpen, Undo2 } from "../components/icons";
 
@@ -11,6 +11,7 @@ interface BackupViewProps {
   onUpdateSettings?: (newSettings: AppSettings) => Promise<void>;
   t: Translations;
   lang: Language;
+  onOpenProFeature?: (featureId: ProFeatureId) => void;
 }
 
 const toSettingsPayload = (s: AppSettings) => {
@@ -29,6 +30,7 @@ export function BackupView({
   onUpdateSettings,
   t,
   lang,
+  onOpenProFeature,
 }: BackupViewProps) {
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [statusInfo, setStatusInfo] = useState<BackupStatusInfo | null>(null);
@@ -122,7 +124,10 @@ export function BackupView({
         await invoke("test_write_folder_cmd", { folderPath: picked });
       } catch {
         setFeedback({
-          message: "इस फोल्डर में लिख नहीं सकते, दूसरा चुनो",
+          message:
+            lang === "hi"
+              ? "इस फोल्डर में लिख नहीं सकते, दूसरा चुनो"
+              : "Cannot write to this folder, please choose another",
           isError: true,
         });
         return;
@@ -158,7 +163,10 @@ export function BackupView({
         } catch (copyErr: any) {
           console.error("Backup copy error:", copyErr);
           setFeedback({
-            message: `बैकअप कॉपी चेतावनी: ${copyErr?.message || String(copyErr)}`,
+            message:
+              lang === "hi"
+                ? `बैकअप कॉपी चेतावनी: ${copyErr?.message || String(copyErr)}`
+                : `Backup copy warning: ${copyErr?.message || String(copyErr)}`,
             isWarning: true,
           });
         }
@@ -176,7 +184,10 @@ export function BackupView({
       // Immediately take a backup to the new location
       await invoke<BackupResult>("backup_now_cmd");
       setFeedback({
-        message: `नई जगह: ${newPath} में बैकअप बन गया ✓`,
+        message:
+          lang === "hi"
+            ? `नई जगह: ${newPath} में बैकअप बन गया ✓`
+            : `Backup created in new folder: ${newPath} ✓`,
         isError: false,
       });
       await loadData();
@@ -203,7 +214,10 @@ export function BackupView({
 
       await invoke<BackupResult>("backup_now_cmd");
       setFeedback({
-        message: `पहला फोल्डर (Documents\\KrishiBackup) सेट हो गया ✓`,
+        message:
+          lang === "hi"
+            ? `पहला फोल्डर (Documents\\KrishiBackup) सेट हो गया ✓`
+            : `Primary folder reset to Documents\\KrishiBackup ✓`,
         isError: false,
       });
       await loadData();
@@ -244,7 +258,10 @@ export function BackupView({
 
       const res = await invoke<BackupResult>("backup_now_cmd");
       setFeedback({
-        message: `नई जगह: ${picked} में बैकअप बन गया ✓`,
+        message:
+          lang === "hi"
+            ? `नई जगह: ${picked} में बैकअप बन गया ✓`
+            : `Backup created in new folder: ${picked} ✓`,
         isError: false,
         isWarning: !!res.secondaryWarning,
       });
@@ -271,7 +288,7 @@ export function BackupView({
       }
 
       setFeedback({
-        message: "दूसरी बैकअप जगह हटा दी गई है।",
+        message: lang === "hi" ? "दूसरी बैकअप जगह हटा दी गई है।" : "Secondary backup folder removed.",
         isError: false,
       });
       await loadData();
@@ -291,7 +308,9 @@ export function BackupView({
         backupPath: selectedBackupForRestore.filePath,
       });
       setFeedback({
-        message: res.message || "डेटा रिस्टोर की तैयारी पूरी हो चुकी है।",
+        message:
+          res.message ||
+          (lang === "hi" ? "डेटा रिस्टोर की तैयारी पूरी हो चुकी है।" : "Data restore is ready."),
         isError: false,
       });
       setSelectedBackupForRestore(null);
@@ -344,6 +363,21 @@ export function BackupView({
         </div>
 
         <div className="flex items-center gap-2">
+          {onOpenProFeature && (
+            <button
+              type="button"
+              data-testid="backup-pro-google_drive_backup"
+              onClick={() => onOpenProFeature("google_drive_backup")}
+              className="min-h-[42px] px-3.5 rounded-xl border border-amber-200/90 bg-white/75 backdrop-blur-xs opacity-85 hover:opacity-100 hover:bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+              title={lang === "hi" ? "ऑटो Google Drive क्लाउड बैकअप (Pro)" : "Auto Google Drive Cloud Backup (Pro)"}
+            >
+              <span>☁️</span>
+              <span>{lang === "hi" ? "Auto Google Drive बैकअप" : "Auto Google Drive Cloud Backup"}</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black">
+                PRO
+              </span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="backup-now-btn"
@@ -393,7 +427,9 @@ export function BackupView({
           <div className="flex items-center gap-2.5">
             <AlertCircle size={18} className="text-amber-600 flex-shrink-0" />
             <span className="text-xs font-bold">
-              सुरक्षा के लिए पेनड्राइव या दूसरी ड्राइव में भी बैकअप रखें
+              {lang === "hi"
+                ? "सुरक्षा के लिए पेनड्राइव या दूसरी ड्राइव में भी बैकअप रखें"
+                : "For extra safety, keep a secondary backup on a pendrive or another drive"}
             </span>
           </div>
           <button
@@ -403,7 +439,7 @@ export function BackupView({
             onClick={handleChangeSecondaryFolder}
             className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs transition-all cursor-pointer whitespace-nowrap active:scale-95"
           >
-            पेनड्राइव / दूसरी ड्राइव चुनो
+            {lang === "hi" ? "पेनड्राइव / दूसरी ड्राइव चुनो" : "Choose Pendrive / Drive"}
           </button>
         </div>
       )}
@@ -461,7 +497,7 @@ export function BackupView({
               onClick={handleChangePrimaryFolder}
               className="px-2.5 py-1 text-xs font-bold rounded-lg bg-forest text-white hover:bg-forest/90 transition-all cursor-pointer shadow-2xs"
             >
-              फोल्डर बदलो
+              {lang === "hi" ? "फोल्डर बदलो" : "Change Folder"}
             </button>
             <button
               type="button"
@@ -478,11 +514,11 @@ export function BackupView({
                 data-testid="reset-primary-folder-btn"
                 disabled={isChangingFolder}
                 onClick={handleResetPrimaryToDefault}
-                title="Documents\KrishiBackup पर वापस लौटें"
+                title={lang === "hi" ? "Documents\\KrishiBackup पर वापस लौटें" : "Reset to Documents\\KrishiBackup"}
                 className="px-2 py-1 text-[11px] font-bold rounded-lg text-muted hover:text-ink hover:bg-border/40 transition-all cursor-pointer flex items-center gap-1"
               >
                 <Undo2 size={12} />
-                <span>पहली जगह पर लौटो</span>
+                <span>{lang === "hi" ? "पहली जगह पर लौटो" : "Reset Default"}</span>
               </button>
             )}
           </div>
@@ -543,7 +579,7 @@ export function BackupView({
           ) : (
             <>
               <p className="mt-1 text-xs text-muted font-medium bg-paper/60 px-2.5 py-1.5 rounded-lg border border-dashed border-border truncate">
-                पेनड्राइव या दूसरी हार्ड ड्राइव सेट नहीं है
+                {lang === "hi" ? "पेनड्राइव या दूसरी हार्ड ड्राइव सेट नहीं है" : "No pendrive or secondary drive configured"}
               </p>
               <div className="mt-2.5">
                 <button
@@ -553,7 +589,7 @@ export function BackupView({
                   onClick={handleChangeSecondaryFolder}
                   className="w-full py-1.5 px-3 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white transition-all cursor-pointer shadow-2xs active:scale-95 text-center"
                 >
-                  पेनड्राइव / दूसरी ड्राइव चुनो
+                  {lang === "hi" ? "पेनड्राइव / दूसरी ड्राइव चुनो" : "Choose Pendrive / Drive"}
                 </button>
               </div>
             </>

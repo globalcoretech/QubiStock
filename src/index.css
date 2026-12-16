@@ -179,6 +179,24 @@ input[type="number"].no-spinner {
   background-color: #FBF8F1;
 }
 
+/* Sidebar Icon Hover Shake Animation (single-play 350ms) */
+@keyframes icon-shake {
+  0% { transform: scale(1) rotate(0deg); }
+  20% { transform: scale(1.1) rotate(-8deg); }
+  45% { transform: scale(1.12) rotate(8deg); }
+  70% { transform: scale(1.08) rotate(-4deg); }
+  100% { transform: scale(1.05) rotate(0deg); }
+}
+
+.sidebar-icon-hover {
+  transition: transform 180ms ease;
+}
+
+.group:hover .sidebar-icon-hover,
+.group:focus-visible .sidebar-icon-hover {
+  animation: icon-shake 350ms ease-in-out 1 forwards;
+}
+
 /* Print Styles for Bills & Reports */
 @media print {
   @page {
@@ -199,12 +217,22 @@ input[type="number"].no-spinner {
     position: static !important;
     width: 100% !important;
     height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
     margin: 0 !important;
     padding: 0 !important;
     background: white !important;
     box-shadow: none !important;
     border: none !important;
     display: block !important;
+  }
+
+  .print-area .overflow-hidden,
+  .print-area .overflow-y-auto,
+  .print-area [data-scroll="true"] {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
   }
 
   .report-table {

@@ -214,15 +214,15 @@ export function AddItemModal({
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
               >
-                <option value="kg">kg (किलोग्राम)</option>
-                <option value="litre">litre (लीटर)</option>
-                <option value="bag">bag (बोरी)</option>
-                <option value="packet">packet (पैकेट)</option>
-                <option value="bottle">bottle (बोतल)</option>
-                <option value="piece">piece (नग / पीस)</option>
-                <option value="quintal">quintal (क्विंटल)</option>
-                <option value="gram">gram (ग्राम)</option>
-                <option value="ml">ml (मिलीलीटर)</option>
+                <option value="kg">{lang === "hi" ? "kg (किलोग्राम)" : "kg"}</option>
+                <option value="litre">{lang === "hi" ? "litre (लीटर)" : "litre"}</option>
+                <option value="bag">{lang === "hi" ? "bag (बोरी)" : "bag"}</option>
+                <option value="packet">{lang === "hi" ? "packet (पैकेट)" : "packet"}</option>
+                <option value="bottle">{lang === "hi" ? "bottle (बोतल)" : "bottle"}</option>
+                <option value="piece">{lang === "hi" ? "piece (नग / पीस)" : "piece"}</option>
+                <option value="quintal">{lang === "hi" ? "quintal (क्विंटल)" : "quintal"}</option>
+                <option value="gram">{lang === "hi" ? "gram (ग्राम)" : "gram"}</option>
+                <option value="ml">{lang === "hi" ? "ml (मिलीलीटर)" : "ml"}</option>
               </select>
             </div>
 
@@ -232,7 +232,7 @@ export function AddItemModal({
               </label>
               <input
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 font-mono"
-                placeholder="उदा. 3102"
+                placeholder={lang === "hi" ? "उदा. 3102" : "e.g. 3102"}
                 value={hsn}
                 onChange={(e) => setHsn(e.target.value)}
               />
@@ -266,9 +266,9 @@ export function AddItemModal({
                   onChange={(e) => setGstRate(e.target.value)}
                 >
                   <option value="0">0%</option>
-                  <option value="5">5% (उर्वरक/खाद)</option>
-                  <option value="12">12% (सूक्ष्म पोषक तत्व/दवा)</option>
-                  <option value="18">18% (कीटनाशक/उपकरण)</option>
+                  <option value="5">{lang === "hi" ? "5% (उर्वरक/खाद)" : "5% (Fertilizer)"}</option>
+                  <option value="12">{lang === "hi" ? "12% (सूक्ष्म पोषक तत्व/दवा)" : "12% (Micronutrients)"}</option>
+                  <option value="18">{lang === "hi" ? "18% (कीटनाशक/उपकरण)" : "18% (Pesticides / Tools)"}</option>
                   <option value="28">28%</option>
                 </select>
               </div>

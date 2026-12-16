@@ -21,6 +21,7 @@ export function AddPartyModal({
   initialName = "",
   t,
 }: AddPartyModalProps) {
+  const isHi = t.common.customer === "ग्राहक";
   const [name, setName] = useState("");
   const [partyType, setPartyType] = useState(defaultType);
   const [category, setCategory] = useState("unregistered");
@@ -57,14 +58,18 @@ export function AddPartyModal({
     setErrorMsg("");
 
     if (!name.trim()) {
-      setErrorMsg("कृपया पार्टी का नाम दर्ज करें!");
+      setErrorMsg(isHi ? "कृपया पार्टी का नाम दर्ज करें!" : "Please enter party name!");
       return;
     }
 
     if (category === "regular") {
       const cleanGstin = gstin.trim().toUpperCase();
       if (!cleanGstin || cleanGstin.length !== 15) {
-        setErrorMsg("रेगुलर जीएसटी पार्टी के लिए 15 अक्षरों का सही GSTIN नंबर अनिवार्य है!");
+        setErrorMsg(
+          isHi
+            ? "रेगुलर जीएसटी पार्टी के लिए 15 अक्षरों का सही GSTIN नंबर अनिवार्य है!"
+            : "A valid 15-character GSTIN is required for Regular GST parties!"
+        );
         return;
       }
     }
@@ -150,7 +155,7 @@ export function AddPartyModal({
               required
               autoFocus
               className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
-              placeholder="उदा. राम खाद एवं बीज भंडार / रमेश पटेल"
+              placeholder={isHi ? "उदा. राम खाद एवं बीज भंडार / रमेश पटेल" : "e.g. Ram Agro Traders / Ramesh Patel"}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -168,7 +173,7 @@ export function AddPartyModal({
               >
                 <option value="customer">{t.common.customer}</option>
                 <option value="supplier">{t.common.supplier}</option>
-                <option value="both">दोनों (Customer & Supplier)</option>
+                <option value="both">{isHi ? "दोनों (Customer & Supplier)" : "Both (Customer & Supplier)"}</option>
               </select>
             </div>
 
@@ -209,7 +214,7 @@ export function AddPartyModal({
               </label>
               <input
                 className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
-                placeholder="उदा. सीहोर / विदिशा"
+                placeholder={isHi ? "उदा. सीहोर / विदिशा" : "e.g. Sehore / Vidisha"}
                 value={village}
                 onChange={(e) => setVillage(e.target.value)}
               />

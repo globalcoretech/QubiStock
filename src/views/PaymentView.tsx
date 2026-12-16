@@ -350,7 +350,7 @@ export function PaymentView({
     setFeedback(null);
 
     if (!partyId) {
-      setFeedback({ message: "पहले पार्टी चुनो", isError: true });
+      setFeedback({ message: lang === "hi" ? "पहले पार्टी चुनो" : "Please select a party first", isError: true });
       return;
     }
 
@@ -677,7 +677,7 @@ export function PaymentView({
                   >
                     {lang === "hi"
                       ? "Advance / बिना बिल (खाते में जमा)"
-                      : "Advance / No Bill (खाते में जमा)"}
+                      : "Advance / No Bill (On Account)"}
                   </button>
                 </div>
               </div>
@@ -1070,7 +1070,7 @@ export function PaymentView({
                 {saving ? (
                   <span>{t.payment.savingBtn}</span>
                 ) : !partyId ? (
-                  <span>पहले पार्टी चुनो</span>
+                  <span>{lang === "hi" ? "पहले पार्टी चुनो" : "Select a party first"}</span>
                 ) : (
                   <>
                     <CheckCircle2 size={15} strokeWidth={2} />

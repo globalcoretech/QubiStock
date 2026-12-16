@@ -599,22 +599,87 @@ pub fn update_item_cmd(
     update_item_with_user(&mut conn, payload, user_name)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct MasterDeleteResult {
+    pub action: String, // "deleted" | "archived"
+    pub message: String,
+}
+
 pub fn delete_item_inner(conn: &mut Connection, item_id: i64) -> Result<(), String> {
+    let _ = delete_or_archive_item_inner(conn, item_id, false, "system")?;
+    Ok(())
+}
+
+pub fn delete_or_archive_item_inner(
+    conn: &mut Connection,
+    item_id: i64,
+    archive_if_used: bool,
+    user_name: &str,
+) -> Result<MasterDeleteResult, String> {
+    let item_name: String = conn
+        .query_row("SELECT name FROM items WHERE id = ?1", rusqlite::params![item_id], |r| r.get(0))
+        .map_err(|_| "Item not found.".to_string())?;
+
     let tx_count: i64 = conn.query_row(
         "SELECT (SELECT COUNT(*) FROM sale_lines WHERE item_id = ?1) +
                 (SELECT COUNT(*) FROM purchase_lines WHERE item_id = ?1) +
+                (SELECT COUNT(*) FROM credit_note_lines WHERE item_id = ?1) +
+                (SELECT COUNT(*) FROM debit_note_lines WHERE item_id = ?1) +
+                (SELECT COUNT(*) FROM stock_writeoffs WHERE item_id = ?1) +
                 (SELECT COUNT(*) FROM stock_ledger WHERE item_id = ?1)",
         rusqlite::params![item_id],
         |r| r.get(0),
     ).unwrap_or(0);
 
     if tx_count > 0 {
-        return Err("इस सामान के पुराने लेनदेन मौजूद हैं, इसे हटाया नहीं जा सकता! इसके बजाय इसे निष्क्रिय (Inactive) करें। / Item has existing transactions and cannot be deleted. Please mark it inactive instead.".to_string());
+        if !archive_if_used {
+            return Err("इस सामान के पुराने लेनदेन मौजूद हैं, इसे हटाया नहीं जा सकता! इसके बजाय इसे निष्क्रिय (Archive) करें। / Item has existing transactions and cannot be deleted. Archive it instead?".to_string());
+        }
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("UPDATE items SET is_active = 0 WHERE id = ?1", rusqlite::params![item_id])
+            .map_err(|e| e.to_string())?;
+        let before_json = serde_json::json!({ "name": item_name, "is_active": 1 }).to_string();
+        let after_json = serde_json::json!({ "name": item_name, "is_active": 0 }).to_string();
+        crate::audit::write_audit(
+            &tx,
+            "item",
+            &item_id.to_string(),
+            "archive",
+            Some(&before_json),
+            Some(&after_json),
+            Some("Archived because item has existing transactions"),
+            Some(user_name),
+        )?;
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(MasterDeleteResult {
+            action: "archived".to_string(),
+            message: format!("'{}' archived (deactivated) cleanly; historical bills remain intact.", item_name),
+        });
     }
 
-    conn.execute("DELETE FROM item_units WHERE item_id = ?1", rusqlite::params![item_id]).map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM items WHERE id = ?1", rusqlite::params![item_id]).map_err(|e| e.to_string())?;
-    Ok(())
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM item_units WHERE item_id = ?1", rusqlite::params![item_id])
+        .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM batches WHERE item_id = ?1", rusqlite::params![item_id])
+        .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM items WHERE id = ?1", rusqlite::params![item_id])
+        .map_err(|e| e.to_string())?;
+    let before_json = serde_json::json!({ "id": item_id, "name": item_name }).to_string();
+    crate::audit::write_audit(
+        &tx,
+        "item",
+        &item_id.to_string(),
+        "hard_delete",
+        Some(&before_json),
+        None,
+        Some("Hard deleted unused item"),
+        Some(user_name),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(MasterDeleteResult {
+        action: "deleted".to_string(),
+        message: format!("'{}' permanently deleted.", item_name),
+    })
 }
 
 #[command]
@@ -622,6 +687,18 @@ pub fn delete_item_cmd(app: AppHandle, id: i64) -> Result<(), String> {
     let mut conn = get_conn(&app)?;
     check_permission_for_command(&app, &conn, "delete_item_cmd")?;
     delete_item_inner(&mut conn, id)
+}
+
+#[command]
+pub fn delete_or_archive_item_cmd(
+    app: AppHandle,
+    id: i64,
+    archive_if_used: Option<bool>,
+) -> Result<MasterDeleteResult, String> {
+    let mut conn = get_conn(&app)?;
+    let user = check_permission_for_command(&app, &conn, "delete_or_archive_item_cmd")?;
+    let user_name = user.map(|u| u.name).unwrap_or_else(|| "Owner".to_string());
+    delete_or_archive_item_inner(&mut conn, id, archive_if_used.unwrap_or(false), &user_name)
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -743,6 +820,7 @@ pub struct Party {
     pub phone: Option<String>,
     pub gstin: Option<String>,
     pub state_code: Option<String>,
+    pub is_active: Option<i64>,
 }
 
 pub fn validate_gstin(gstin: &str) -> bool {
@@ -753,14 +831,30 @@ pub fn validate_gstin(gstin: &str) -> bool {
     clean.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-pub fn get_parties_inner(conn: &Connection, party_type: &str) -> Result<Vec<Party>, String> {
-    let query = match party_type {
-        "supplier" => "SELECT id, name, type, category, village, address, phone, gstin, state_code FROM parties WHERE type = 'supplier' OR type = 'both' ORDER BY name ASC",
-        "customer" => "SELECT id, name, type, category, village, address, phone, gstin, state_code FROM parties WHERE type = 'customer' OR type = 'both' ORDER BY name ASC",
-        _ => "SELECT id, name, type, category, village, address, phone, gstin, state_code FROM parties ORDER BY name ASC",
+pub fn get_parties_filtered_inner(
+    conn: &Connection,
+    party_type: &str,
+    include_inactive: bool,
+) -> Result<Vec<Party>, String> {
+    let active_clause = if include_inactive {
+        ""
+    } else {
+        " AND COALESCE(is_active, 1) = 1"
     };
+    let type_clause = match party_type {
+        "supplier" => "(type = 'supplier' OR type = 'both')",
+        "customer" => "(type = 'customer' OR type = 'both')",
+        _ => "1=1",
+    };
+    let query = format!(
+        "SELECT id, name, type, category, village, address, phone, gstin, state_code, COALESCE(is_active, 1)
+         FROM parties
+         WHERE {}{}
+         ORDER BY name ASC",
+        type_clause, active_clause
+    );
 
-    let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(&query).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |row| {
         Ok(Party {
             id: row.get(0)?,
@@ -772,6 +866,7 @@ pub fn get_parties_inner(conn: &Connection, party_type: &str) -> Result<Vec<Part
             phone: row.get(6)?,
             gstin: row.get(7)?,
             state_code: row.get(8)?,
+            is_active: row.get(9)?,
         })
     }).map_err(|e| e.to_string())?;
 
@@ -783,9 +878,17 @@ pub fn get_parties_inner(conn: &Connection, party_type: &str) -> Result<Vec<Part
 }
 
 #[command]
-pub fn get_parties_cmd(app: AppHandle, party_type: Option<String>) -> Result<Vec<Party>, String> {
+pub fn get_parties_cmd(
+    app: AppHandle,
+    party_type: Option<String>,
+    include_inactive: Option<bool>,
+) -> Result<Vec<Party>, String> {
     let conn = get_conn(&app)?;
-    get_parties_inner(&conn, party_type.as_deref().unwrap_or(""))
+    get_parties_filtered_inner(
+        &conn,
+        party_type.as_deref().unwrap_or(""),
+        include_inactive.unwrap_or(true),
+    )
 }
 
 pub fn add_party_inner(
@@ -996,24 +1099,79 @@ pub fn update_party_cmd(
 }
 
 pub fn delete_party_inner(conn: &mut Connection, party_id: i64) -> Result<(), String> {
+    let _ = delete_or_archive_party_inner(conn, party_id, false, "system")?;
+    Ok(())
+}
+
+pub fn delete_or_archive_party_inner(
+    conn: &mut Connection,
+    party_id: i64,
+    archive_if_used: bool,
+    user_name: &str,
+) -> Result<MasterDeleteResult, String> {
     if party_id == 1 {
         return Err("डिफ़ॉल्ट 'Cash Sale (Walk-in)' पार्टी को हटाया नहीं जा सकता! / Default Cash Sale (Walk-in) party cannot be deleted.".to_string());
     }
 
+    let party_name: String = conn
+        .query_row("SELECT name FROM parties WHERE id = ?1", rusqlite::params![party_id], |r| r.get(0))
+        .map_err(|_| "Party not found.".to_string())?;
+
     let tx_count: i64 = conn.query_row(
         "SELECT (SELECT COUNT(*) FROM sales WHERE customer_id = ?1) +
                 (SELECT COUNT(*) FROM purchases WHERE supplier_id = ?1) +
+                (SELECT COUNT(*) FROM credit_notes WHERE party_id = ?1) +
+                (SELECT COUNT(*) FROM debit_notes WHERE party_id = ?1) +
                 (SELECT COUNT(*) FROM party_ledger WHERE party_id = ?1)",
         rusqlite::params![party_id],
         |r| r.get(0),
     ).unwrap_or(0);
 
     if tx_count > 0 {
-        return Err("इस पार्टी के पुराने लेनदेन मौजूद हैं, इसे हटाया नहीं जा सकता! / Party has existing transactions and cannot be deleted.".to_string());
+        if !archive_if_used {
+            return Err("इस पार्टी के पुराने लेनदेन मौजूद हैं, इसे हटाया नहीं जा सकता! इसके बजाय इसे निष्क्रिय (Archive) करें। / Party has existing transactions and cannot be deleted. Archive it instead?".to_string());
+        }
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("UPDATE parties SET is_active = 0 WHERE id = ?1", rusqlite::params![party_id])
+            .map_err(|e| e.to_string())?;
+        let before_json = serde_json::json!({ "name": party_name, "is_active": 1 }).to_string();
+        let after_json = serde_json::json!({ "name": party_name, "is_active": 0 }).to_string();
+        crate::audit::write_audit(
+            &tx,
+            "party",
+            &party_id.to_string(),
+            "archive",
+            Some(&before_json),
+            Some(&after_json),
+            Some("Archived because party has existing transactions"),
+            Some(user_name),
+        )?;
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(MasterDeleteResult {
+            action: "archived".to_string(),
+            message: format!("'{}' archived (deactivated) cleanly; ledger & bills remain intact.", party_name),
+        });
     }
 
-    conn.execute("DELETE FROM parties WHERE id = ?1", rusqlite::params![party_id]).map_err(|e| e.to_string())?;
-    Ok(())
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM parties WHERE id = ?1", rusqlite::params![party_id])
+        .map_err(|e| e.to_string())?;
+    let before_json = serde_json::json!({ "id": party_id, "name": party_name }).to_string();
+    crate::audit::write_audit(
+        &tx,
+        "party",
+        &party_id.to_string(),
+        "hard_delete",
+        Some(&before_json),
+        None,
+        Some("Hard deleted unused party"),
+        Some(user_name),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(MasterDeleteResult {
+        action: "deleted".to_string(),
+        message: format!("'{}' permanently deleted.", party_name),
+    })
 }
 
 #[command]
@@ -1021,6 +1179,71 @@ pub fn delete_party_cmd(app: AppHandle, id: i64) -> Result<(), String> {
     let mut conn = get_conn(&app)?;
     check_permission_for_command(&app, &conn, "delete_party_cmd")?;
     delete_party_inner(&mut conn, id)
+}
+
+#[command]
+pub fn delete_or_archive_party_cmd(
+    app: AppHandle,
+    id: i64,
+    archive_if_used: Option<bool>,
+) -> Result<MasterDeleteResult, String> {
+    let mut conn = get_conn(&app)?;
+    let user = check_permission_for_command(&app, &conn, "delete_or_archive_party_cmd")?;
+    let user_name = user.map(|u| u.name).unwrap_or_else(|| "Owner".to_string());
+    delete_or_archive_party_inner(&mut conn, id, archive_if_used.unwrap_or(false), &user_name)
+}
+
+pub fn delete_godown_inner(
+    conn: &mut Connection,
+    godown_id: i64,
+    user_name: &str,
+) -> Result<MasterDeleteResult, String> {
+    if godown_id == 1 {
+        return Err("मुख्य गोदाम (Main Godown) को हटाया नहीं जा सकता! / Default Main Godown cannot be deleted.".to_string());
+    }
+
+    let godown_name: String = conn
+        .query_row("SELECT name FROM godowns WHERE id = ?1", rusqlite::params![godown_id], |r| r.get(0))
+        .map_err(|_| "Godown not found.".to_string())?;
+
+    let tx_count: i64 = conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM stock_ledger WHERE godown_id = ?1) +
+                (SELECT COUNT(*) FROM stock_writeoffs WHERE godown_id = ?1)",
+        rusqlite::params![godown_id],
+        |r| r.get(0),
+    ).unwrap_or(0);
+
+    if tx_count > 0 {
+        return Err("इस गोदाम में स्टॉक लेनदेन दर्ज हैं, इसे हटाया नहीं जा सकता! / Godown has stock movements and cannot be deleted.".to_string());
+    }
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM godowns WHERE id = ?1", rusqlite::params![godown_id])
+        .map_err(|e| e.to_string())?;
+    let before_json = serde_json::json!({ "id": godown_id, "name": godown_name }).to_string();
+    crate::audit::write_audit(
+        &tx,
+        "godown",
+        &godown_id.to_string(),
+        "hard_delete",
+        Some(&before_json),
+        None,
+        Some("Hard deleted unused godown"),
+        Some(user_name),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(MasterDeleteResult {
+        action: "deleted".to_string(),
+        message: format!("Godown '{}' permanently deleted.", godown_name),
+    })
+}
+
+#[command]
+pub fn delete_godown_cmd(app: AppHandle, id: i64) -> Result<MasterDeleteResult, String> {
+    let mut conn = get_conn(&app)?;
+    let user = check_permission_for_command(&app, &conn, "delete_godown_cmd")?;
+    let user_name = user.map(|u| u.name).unwrap_or_else(|| "Owner".to_string());
+    delete_godown_inner(&mut conn, id, &user_name)
 }
 
 
@@ -1838,6 +2061,73 @@ pub fn get_purchase_register_inner(
         });
     }
 
+    // Deduct active Debit Notes (Purchase Returns)
+    let mut dn_stmt = conn.prepare(
+        "SELECT dn.invoice_no, dn.date, pt.name, pt.gstin,
+                COALESCE(SUM(dnl.taxable), 0) as taxable,
+                COALESCE(SUM(dnl.cgst), 0) as cgst,
+                COALESCE(SUM(dnl.sgst), 0) as sgst,
+                COALESCE(SUM(dnl.igst), 0) as igst,
+                dn.total_amount
+         FROM debit_notes dn
+         JOIN parties pt ON dn.party_id = pt.id
+         LEFT JOIN debit_note_lines dnl ON dn.invoice_no = dnl.invoice_no
+         WHERE dn.date >= ?1 AND dn.date <= ?2 AND COALESCE(dn.status, 'active') <> 'cancelled'
+         GROUP BY dn.invoice_no
+         ORDER BY dn.date ASC, dn.invoice_no ASC"
+    ).map_err(|e| e.to_string())?;
+
+    let dn_rows = dn_stmt.query_map(rusqlite::params![from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, i64>(7)?,
+            row.get::<_, i64>(8)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in dn_rows {
+        let (dn_no, date, party_name, party_gstin, taxable, raw_cgst, raw_sgst, raw_igst, total_amt) = r.map_err(|e| e.to_string())?;
+        let total_tax = raw_cgst + raw_sgst + raw_igst;
+        let is_inter = is_interstate_party(party_gstin.as_deref(), shop_state);
+        let (cgst, sgst, igst, state_type) = if is_inter {
+            (0, 0, total_tax, "interstate".to_string())
+        } else {
+            let half = total_tax / 2;
+            (half, total_tax - half, 0, "intrastate".to_string())
+        };
+
+        total_taxable -= taxable;
+        total_cgst -= cgst;
+        total_sgst -= sgst;
+        total_igst -= igst;
+        grand_total -= total_amt;
+
+        entries.push(RegisterEntry {
+            invoice_no: dn_no,
+            date,
+            party_name,
+            party_gstin,
+            state_type,
+            taxable: -taxable,
+            cgst: -cgst,
+            sgst: -sgst,
+            igst: -igst,
+            total: -total_amt,
+            payment_mode: "debit_note".to_string(),
+            paid_amount: 0,
+            supplier_invoice_no: None,
+            status: Some("debit_note".to_string()),
+        });
+    }
+
+    entries.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.invoice_no.cmp(&b.invoice_no)));
+
     Ok(RegisterReport {
         entries,
         total_taxable,
@@ -1966,6 +2256,73 @@ pub fn get_sales_register_inner(
         });
     }
 
+    // Deduct active Credit Notes (Sales Returns)
+    let mut cn_stmt = conn.prepare(
+        "SELECT cn.invoice_no, cn.date, pt.name, pt.gstin,
+                COALESCE(SUM(cnl.taxable), 0) as taxable,
+                COALESCE(SUM(cnl.cgst), 0) as cgst,
+                COALESCE(SUM(cnl.sgst), 0) as sgst,
+                COALESCE(SUM(cnl.igst), 0) as igst,
+                cn.total_amount
+         FROM credit_notes cn
+         JOIN parties pt ON cn.party_id = pt.id
+         LEFT JOIN credit_note_lines cnl ON cn.invoice_no = cnl.invoice_no
+         WHERE cn.date >= ?1 AND cn.date <= ?2 AND COALESCE(cn.status, 'active') <> 'cancelled'
+         GROUP BY cn.invoice_no
+         ORDER BY cn.date ASC, cn.invoice_no ASC"
+    ).map_err(|e| e.to_string())?;
+
+    let cn_rows = cn_stmt.query_map(rusqlite::params![from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, i64>(7)?,
+            row.get::<_, i64>(8)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in cn_rows {
+        let (cn_no, date, party_name, party_gstin, taxable, raw_cgst, raw_sgst, raw_igst, total_amt) = r.map_err(|e| e.to_string())?;
+        let total_tax = raw_cgst + raw_sgst + raw_igst;
+        let is_inter = is_interstate_party(party_gstin.as_deref(), shop_state);
+        let (cgst, sgst, igst, state_type) = if is_inter {
+            (0, 0, total_tax, "interstate".to_string())
+        } else {
+            let half = total_tax / 2;
+            (half, total_tax - half, 0, "intrastate".to_string())
+        };
+
+        total_taxable -= taxable;
+        total_cgst -= cgst;
+        total_sgst -= sgst;
+        total_igst -= igst;
+        grand_total -= total_amt;
+
+        entries.push(RegisterEntry {
+            invoice_no: cn_no,
+            date,
+            party_name,
+            party_gstin,
+            state_type,
+            taxable: -taxable,
+            cgst: -cgst,
+            sgst: -sgst,
+            igst: -igst,
+            total: -total_amt,
+            payment_mode: "credit_note".to_string(),
+            paid_amount: 0,
+            supplier_invoice_no: None,
+            status: Some("credit_note".to_string()),
+        });
+    }
+
+    entries.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.invoice_no.cmp(&b.invoice_no)));
+
     Ok(RegisterReport {
         entries,
         total_taxable,
@@ -2055,6 +2412,44 @@ pub fn get_gst_summary_inner(
         }
     }
 
+    // 1b. Deduct Credit Notes (Sales Returns) from Output GST
+    let mut cn_stmt = conn.prepare(
+        "SELECT cn.invoice_no, pt.gstin,
+                COALESCE(SUM(cnl.taxable), 0) as taxable,
+                COALESCE(SUM(cnl.cgst), 0) as cgst,
+                COALESCE(SUM(cnl.sgst), 0) as sgst,
+                COALESCE(SUM(cnl.igst), 0) as igst
+         FROM credit_notes cn
+         JOIN parties pt ON cn.party_id = pt.id
+         LEFT JOIN credit_note_lines cnl ON cn.invoice_no = cnl.invoice_no
+         WHERE cn.date >= ?1 AND cn.date <= ?2 AND COALESCE(cn.status, 'active') <> 'cancelled'
+         GROUP BY cn.invoice_no"
+    ).map_err(|e| e.to_string())?;
+
+    let cn_rows = cn_stmt.query_map(rusqlite::params![from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in cn_rows {
+        let (_inv, party_gstin, taxable, raw_cgst, raw_sgst, raw_igst) = r.map_err(|e| e.to_string())?;
+        output_taxable -= taxable;
+        let total_tax = raw_cgst + raw_sgst + raw_igst;
+        if is_interstate_party(party_gstin.as_deref(), shop_state) {
+            output_igst -= total_tax;
+        } else {
+            let half = total_tax / 2;
+            output_cgst -= half;
+            output_sgst -= total_tax - half;
+        }
+    }
+
     // 2. Input GST from purchases (Composition/unregistered supplier excluded from input GST)
     let mut pur_stmt = conn.prepare(
         "SELECT p.invoice_no, pt.category, pt.gstin,
@@ -2102,6 +2497,49 @@ pub fn get_gst_summary_inner(
         } else {
             // Composition or unregistered: do not count input GST
             input_taxable_ineligible += taxable;
+        }
+    }
+
+    // 2b. Deduct Debit Notes (Purchase Returns) from Input GST
+    let mut dn_stmt = conn.prepare(
+        "SELECT dn.invoice_no, pt.category, pt.gstin,
+                COALESCE(SUM(dnl.taxable), 0) as taxable,
+                COALESCE(SUM(dnl.cgst), 0) as cgst,
+                COALESCE(SUM(dnl.sgst), 0) as sgst,
+                COALESCE(SUM(dnl.igst), 0) as igst
+         FROM debit_notes dn
+         JOIN parties pt ON dn.party_id = pt.id
+         LEFT JOIN debit_note_lines dnl ON dn.invoice_no = dnl.invoice_no
+         WHERE dn.date >= ?1 AND dn.date <= ?2 AND COALESCE(dn.status, 'active') <> 'cancelled'
+         GROUP BY dn.invoice_no"
+    ).map_err(|e| e.to_string())?;
+
+    let dn_rows = dn_stmt.query_map(rusqlite::params![from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in dn_rows {
+        let (_inv, category, party_gstin, taxable, raw_cgst, raw_sgst, raw_igst) = r.map_err(|e| e.to_string())?;
+        if category == "regular" {
+            input_taxable_eligible -= taxable;
+            let total_tax = raw_cgst + raw_sgst + raw_igst;
+            if is_interstate_party(party_gstin.as_deref(), shop_state) {
+                input_igst -= total_tax;
+            } else {
+                let half = total_tax / 2;
+                input_cgst -= half;
+                input_sgst -= total_tax - half;
+            }
+        } else {
+            input_taxable_ineligible -= taxable;
         }
     }
 
@@ -2172,7 +2610,7 @@ pub fn get_hsn_summary_inner(
     shop_state: Option<&str>,
 ) -> Result<HsnSummaryReport, String> {
     let mut stmt = conn.prepare(
-        "SELECT COALESCE(NULLIF(TRIM(sl.hsn), ''), NULLIF(TRIM(i.hsn), ''), 'अन्य / बिना HSN') as hsn_code,
+        "SELECT COALESCE(NULLIF(TRIM(sl.hsn), ''), NULLIF(TRIM(i.hsn), ''), 'NO_HSN') as hsn_code,
                 i.name, i.base_unit, sl.qty, sl.unit, sl.taxable,
                 (COALESCE(sl.cgst, 0) + COALESCE(sl.sgst, 0) + COALESCE(sl.igst, 0)) as tax_amt,
                 pt.gstin, i.id
@@ -2245,6 +2683,66 @@ pub fn get_hsn_summary_inner(
         entry.total_tax += tax_amt;
     }
 
+    // Deduct Credit Note lines (Sales Returns) from HSN Summary
+    let mut cn_stmt = conn.prepare(
+        "SELECT COALESCE(NULLIF(TRIM(cnl.hsn), ''), NULLIF(TRIM(i.hsn), ''), 'NO_HSN') as hsn_code,
+                i.name, i.base_unit, cnl.qty, cnl.unit, cnl.taxable,
+                (COALESCE(cnl.cgst, 0) + COALESCE(cnl.sgst, 0) + COALESCE(cnl.igst, 0)) as tax_amt,
+                pt.gstin, i.id
+         FROM credit_note_lines cnl
+         JOIN credit_notes cn ON cnl.invoice_no = cn.invoice_no
+         JOIN items i ON cnl.item_id = i.id
+         JOIN parties pt ON cn.party_id = pt.id
+         WHERE cn.date >= ?1 AND cn.date <= ?2 AND COALESCE(cn.status, 'active') <> 'cancelled'"
+    ).map_err(|e| e.to_string())?;
+
+    let cn_rows = cn_stmt.query_map(rusqlite::params![from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, i64>(8)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in cn_rows {
+        let (hsn_code, item_name, base_unit, qty, unit, taxable, tax_amt, party_gstin, item_id) = r.map_err(|e| e.to_string())?;
+        let base_qty = get_qty_in_base_unit(conn, item_id, qty, &unit).unwrap_or(qty);
+        let is_inter = is_interstate_party(party_gstin.as_deref(), shop_state);
+        let (line_cgst, line_sgst, line_igst) = if is_inter {
+            (0, 0, tax_amt)
+        } else {
+            let half = tax_amt / 2;
+            (half, tax_amt - half, 0)
+        };
+
+        let entry = map.entry(hsn_code).or_insert_with(|| HsnAccumulator {
+            item_names_set: Vec::new(),
+            base_unit: base_unit.clone(),
+            total_qty: 0,
+            taxable_value: 0,
+            cgst: 0,
+            sgst: 0,
+            igst: 0,
+            total_tax: 0,
+        });
+
+        if !entry.item_names_set.contains(&item_name) {
+            entry.item_names_set.push(item_name);
+        }
+        entry.total_qty -= base_qty;
+        entry.taxable_value -= taxable;
+        entry.cgst -= line_cgst;
+        entry.sgst -= line_sgst;
+        entry.igst -= line_igst;
+        entry.total_tax -= tax_amt;
+    }
+
     let mut items = Vec::new();
     let mut total_taxable = 0i64;
     let mut total_tax = 0i64;
@@ -2315,6 +2813,10 @@ pub struct ProfitReport {
     pub total_profit_without_gst: i64,
     pub total_gross_sale: i64,
     pub total_gross_profit: i64,
+    #[serde(default)]
+    pub writeoff_loss: i64,
+    #[serde(default)]
+    pub net_profit_after_writeoffs: i64,
 }
 
 pub fn get_profit_report_inner(
@@ -2385,6 +2887,56 @@ pub fn get_profit_report_inner(
         entry.tax_amount += tax_amt;
     }
 
+    // Deduct Credit Note lines (Sales Returns) from Profit Report
+    let mut cn_stmt = conn.prepare(
+        "SELECT cnl.item_id, i.name, i.base_unit, cnl.qty, cnl.unit, cnl.taxable,
+                (COALESCE(cnl.cgst, 0) + COALESCE(cnl.sgst, 0) + COALESCE(cnl.igst, 0)) as tax_amt,
+                COALESCE(b.cost_per_base_unit, 0) as batch_cost_per_unit
+         FROM credit_note_lines cnl
+         JOIN credit_notes cn ON cnl.invoice_no = cn.invoice_no
+         JOIN items i ON cnl.item_id = i.id
+         LEFT JOIN batches b ON b.item_id = cnl.item_id AND b.batch_no = cnl.batch_no
+         WHERE cn.date >= ?1 AND cn.date <= ?2 AND COALESCE(cn.status, 'active') <> 'cancelled'"
+    ).map_err(|e| e.to_string())?;
+
+    let cn_rows = cn_stmt.query_map(rusqlite::params![from_date, to_date], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, i64>(7)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in cn_rows {
+        let (item_id, item_name, base_unit, qty, unit, taxable, tax_amt, batch_cost_per_unit) = r.map_err(|e| e.to_string())?;
+        let base_qty = get_qty_in_base_unit(conn, item_id, qty, &unit).unwrap_or(qty);
+        let unit_cost = if batch_cost_per_unit > 0 {
+            batch_cost_per_unit
+        } else {
+            calculate_weighted_average_cost(conn, item_id).unwrap_or(0)
+        };
+        let line_cost = (base_qty * unit_cost) / 1000;
+
+        let entry = map.entry(item_id).or_insert_with(|| ItemProfitAcc {
+            item_name,
+            base_unit,
+            qty_sold: 0,
+            taxable_sale: 0,
+            cost_amount: 0,
+            tax_amount: 0,
+        });
+
+        entry.qty_sold -= base_qty;
+        entry.taxable_sale -= taxable;
+        entry.cost_amount -= line_cost;
+        entry.tax_amount -= tax_amt;
+    }
+
     let mut items = Vec::new();
     let mut total_taxable_sale = 0i64;
     let mut total_cost = 0i64;
@@ -2434,6 +2986,20 @@ pub fn get_profit_report_inner(
         });
     }
 
+    let writeoff_loss: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(CAST((w.qty * COALESCE(b.cost_per_base_unit, 0)) / 1000 AS INTEGER)), 0)
+             FROM stock_writeoffs w
+             LEFT JOIN batches b ON b.item_id = w.item_id AND b.batch_no = w.batch_no
+             WHERE COALESCE(w.status, 'active') <> 'cancelled'
+               AND w.date >= ?1 AND w.date <= ?2",
+            rusqlite::params![from_date, to_date],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let net_profit_after_writeoffs = total_profit_without_gst - writeoff_loss;
+
     Ok(ProfitReport {
         items,
         total_taxable_sale,
@@ -2441,6 +3007,8 @@ pub fn get_profit_report_inner(
         total_profit_without_gst,
         total_gross_sale,
         total_gross_profit,
+        writeoff_loss,
+        net_profit_after_writeoffs,
     })
 }
 
@@ -2543,9 +3111,9 @@ pub fn get_sales_gst_mode_profit_report_inner(
          WHERE sl.invoice_no = ?1"
     ).map_err(|e| e.to_string())?;
 
-    let mut with_gst_invoices: Vec<SalesGstModeInvoiceItem> = Vec::new();
-    let mut without_gst_invoices: Vec<SalesGstModeInvoiceItem> = Vec::new();
-    let mut not_printed_invoices: Vec<SalesGstModeInvoiceItem> = Vec::new();
+    let mut with_gst_invoices: Vec<(SalesGstModeInvoiceItem, i64)> = Vec::new();
+    let mut without_gst_invoices: Vec<(SalesGstModeInvoiceItem, i64)> = Vec::new();
+    let mut not_printed_invoices: Vec<(SalesGstModeInvoiceItem, i64)> = Vec::new();
 
     for r in inv_rows {
         let (invoice_no, date, saved_total, party_name, bill_mode_opt, printed_at) = r.map_err(|e| e.to_string())?;
@@ -2613,30 +3181,126 @@ pub fn get_sales_gst_mode_profit_report_inner(
         };
 
         match printed_mode {
-            "WITH_GST" => with_gst_invoices.push(item),
-            "WITHOUT_GST" => without_gst_invoices.push(item),
-            _ => not_printed_invoices.push(item),
+            "WITH_GST" => with_gst_invoices.push((item, net_taxable)),
+            "WITHOUT_GST" => without_gst_invoices.push((item, net_taxable)),
+            _ => not_printed_invoices.push((item, net_taxable)),
+        }
+    }
+
+    // Deduct active Credit Notes (Sales Returns) into matching print mode of original_invoice_no
+    let mut cn_stmt = conn.prepare(
+        "SELECT cn.invoice_no, cn.date, cn.total_amount, pt.name, pl.bill_mode, pl.printed_at
+         FROM credit_notes cn
+         JOIN parties pt ON cn.party_id = pt.id
+         LEFT JOIN (
+             SELECT l1.invoice_no, l1.bill_mode, l1.printed_at
+             FROM invoice_print_log l1
+             JOIN (
+                 SELECT invoice_no, MAX(id) as max_id
+                 FROM invoice_print_log
+                 GROUP BY invoice_no
+             ) l2 ON l1.id = l2.max_id
+         ) pl ON cn.original_invoice_no = pl.invoice_no
+         WHERE cn.date >= ?1 AND cn.date <= ?2 AND COALESCE(cn.status, 'active') <> 'cancelled'
+         ORDER BY cn.date ASC, cn.invoice_no ASC"
+    ).map_err(|e| e.to_string())?;
+
+    let cn_rows = cn_stmt.query_map(params![from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, Option<String>>(5)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    let mut cn_line_stmt = conn.prepare(
+        "SELECT cnl.item_id, cnl.qty, cnl.unit, cnl.taxable,
+                (COALESCE(cnl.cgst, 0) + COALESCE(cnl.sgst, 0) + COALESCE(cnl.igst, 0)) as line_gst,
+                COALESCE(b.cost_per_base_unit, 0) as batch_cost_per_unit
+         FROM credit_note_lines cnl
+         LEFT JOIN batches b ON b.item_id = cnl.item_id AND b.batch_no = cnl.batch_no
+         WHERE cnl.invoice_no = ?1"
+    ).map_err(|e| e.to_string())?;
+
+    for r in cn_rows {
+        let (cn_no, date, saved_total, party_name, bill_mode_opt, printed_at) = r.map_err(|e| e.to_string())?;
+        let lines = cn_line_stmt.query_map(params![&cn_no], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        }).map_err(|e| e.to_string())?;
+
+        let mut cn_taxable: i64 = 0;
+        let mut cn_gst: i64 = 0;
+        let mut cn_cost: i64 = 0;
+        for line_res in lines {
+            let (item_id, qty, unit, taxable, line_gst, batch_cost_per_unit) = line_res.map_err(|e| e.to_string())?;
+            let base_qty = get_qty_in_base_unit(conn, item_id, qty, &unit).unwrap_or(qty);
+            let unit_cost = if batch_cost_per_unit > 0 {
+                batch_cost_per_unit
+            } else {
+                calculate_weighted_average_cost(conn, item_id).unwrap_or(0)
+            };
+            cn_taxable += taxable;
+            cn_gst += line_gst;
+            cn_cost += (base_qty * unit_cost) / 1000;
+        }
+
+        let cn_profit = cn_taxable - cn_cost;
+        let printed_mode = match bill_mode_opt.as_deref() {
+            Some("WITH_GST") => "WITH_GST",
+            Some("WITHOUT_GST") => "WITHOUT_GST",
+            _ => "NOT_PRINTED",
+        };
+        let item = SalesGstModeInvoiceItem {
+            invoice_no: cn_no,
+            date,
+            party_name,
+            taxable: -cn_taxable,
+            gst: -cn_gst,
+            total: -saved_total,
+            cost: -cn_cost,
+            profit: -cn_profit,
+            printed_mode: printed_mode.to_string(),
+            last_printed_time: printed_at,
+        };
+        match printed_mode {
+            "WITH_GST" => with_gst_invoices.push((item, -cn_taxable)),
+            "WITHOUT_GST" => without_gst_invoices.push((item, -cn_taxable)),
+            _ => not_printed_invoices.push((item, -cn_taxable)),
         }
     }
 
     fn summarize_group(
         key: &str,
         name: &str,
-        invoices: Vec<SalesGstModeInvoiceItem>,
+        entries: Vec<(SalesGstModeInvoiceItem, i64)>,
     ) -> SalesGstModeGroupSummary {
-        let bills_count = invoices.len() as i64;
+        let bills_count = entries.len() as i64;
         let mut taxable_sales: i64 = 0;
+        let mut net_taxable_sum: i64 = 0;
         let mut gst_collected: i64 = 0;
         let mut bill_total: i64 = 0;
         let mut cost: i64 = 0;
         let mut profit: i64 = 0;
+        let mut invoices = Vec::with_capacity(entries.len());
 
-        for inv in &invoices {
+        for (inv, net_taxable) in entries {
             taxable_sales += inv.taxable;
+            net_taxable_sum += net_taxable;
             gst_collected += inv.gst;
             bill_total += inv.total;
             cost += inv.cost;
             profit += inv.profit;
+            invoices.push(inv);
         }
 
         let profit_margin_pct = if taxable_sales > 0 {
@@ -2646,7 +3310,7 @@ pub fn get_sales_gst_mode_profit_report_inner(
         };
 
         let diff_vs_printed_total = if key == "WITHOUT_GST" {
-            bill_total - taxable_sales
+            bill_total - net_taxable_sum
         } else {
             0
         };
@@ -2771,7 +3435,7 @@ pub fn get_item_parties_report_inner(
     let is_purchase = direction != "sold_to";
 
     let sql = if is_purchase {
-        "SELECT COALESCE(p.supplier_invoice_no, p.invoice_no) as invoice_no, p.date, pt.id as party_id, pt.name as party_name,
+        "SELECT COALESCE(NULLIF(TRIM(p.supplier_invoice_no), ''), p.invoice_no) as invoice_no, p.date, pt.id as party_id, pt.name as party_name,
                 pl.qty, pl.unit, pl.rate, pl.taxable,
                 (COALESCE(pl.cgst, 0) + COALESCE(pl.sgst, 0) + COALESCE(pl.igst, 0)) as line_tax
          FROM purchases p
@@ -2874,6 +3538,88 @@ pub fn get_item_parties_report_inner(
             taxable,
             tax_amount: line_tax,
             total_amount: line_total,
+        });
+    }
+
+    // Deduct active Debit Notes (if purchased_from) or Credit Notes (if sold_to)
+    let ret_sql = if is_purchase {
+        "SELECT dn.invoice_no, dn.date, pt.id as party_id, pt.name as party_name,
+                dnl.qty, dnl.unit, dnl.rate, dnl.taxable,
+                (COALESCE(dnl.cgst, 0) + COALESCE(dnl.sgst, 0) + COALESCE(dnl.igst, 0)) as line_tax
+         FROM debit_notes dn
+         JOIN parties pt ON dn.party_id = pt.id
+         JOIN debit_note_lines dnl ON dn.invoice_no = dnl.invoice_no
+         WHERE dnl.item_id = ?1 AND dn.date >= ?2 AND dn.date <= ?3 AND COALESCE(dn.status, 'active') <> 'cancelled'
+         ORDER BY pt.name ASC, dn.date DESC, dn.invoice_no DESC"
+    } else {
+        "SELECT cn.invoice_no, cn.date, pt.id as party_id, pt.name as party_name,
+                cnl.qty, cnl.unit, cnl.rate, cnl.taxable,
+                (COALESCE(cnl.cgst, 0) + COALESCE(cnl.sgst, 0) + COALESCE(cnl.igst, 0)) as line_tax
+         FROM credit_notes cn
+         JOIN parties pt ON cn.party_id = pt.id
+         JOIN credit_note_lines cnl ON cn.invoice_no = cnl.invoice_no
+         WHERE cnl.item_id = ?1 AND cn.date >= ?2 AND cn.date <= ?3 AND COALESCE(cn.status, 'active') <> 'cancelled'
+         ORDER BY pt.name ASC, cn.date DESC, cn.invoice_no DESC"
+    };
+
+    let mut ret_stmt = conn.prepare(ret_sql).map_err(|e| e.to_string())?;
+    let ret_rows = ret_stmt.query_map(params![item_id, from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, i64>(7)?,
+            row.get::<_, i64>(8)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in ret_rows {
+        let (ret_no, date, party_id, party_name, qty, unit, rate, taxable, line_tax) = r.map_err(|e| e.to_string())?;
+        let base_qty = get_qty_in_base_unit(conn, item_id, qty, &unit).unwrap_or(qty);
+        let rate_in_base = if unit.eq_ignore_ascii_case(&base_unit) {
+            rate
+        } else {
+            let factor: Option<i64> = conn.query_row(
+                "SELECT factor_to_base FROM item_units WHERE item_id = ?1 AND LOWER(unit_name) = LOWER(?2)",
+                params![item_id, unit],
+                |r| r.get(0),
+            ).optional().unwrap_or(None);
+            if let Some(f) = factor {
+                if f > 0 { (rate * 1000) / f } else { rate }
+            } else {
+                rate
+            }
+        };
+        let line_total = taxable + line_tax;
+        let entry = map.entry(party_id).or_insert_with(|| PartyAccumulator {
+            party_name,
+            distinct_invoices: HashSet::new(),
+            total_qty: 0,
+            total_taxable: 0,
+            total_amount: 0,
+            min_rate: i64::MAX,
+            max_rate: i64::MIN,
+            last_rate: rate_in_base,
+            last_date: date.clone(),
+            bills: Vec::new(),
+        });
+        entry.distinct_invoices.insert(ret_no.clone());
+        entry.total_qty -= base_qty;
+        entry.total_taxable -= taxable;
+        entry.total_amount -= line_total;
+        entry.bills.push(ItemPartyBillDetail {
+            invoice_no: ret_no,
+            date,
+            qty: -base_qty,
+            unit: base_unit.clone(),
+            rate: rate_in_base,
+            taxable: -taxable,
+            tax_amount: -line_tax,
+            total_amount: -line_total,
         });
     }
 
@@ -3008,7 +3754,7 @@ pub fn get_party_items_report_inner(
     let is_purchase = direction != "sold_to";
 
     let sql = if is_purchase {
-        "SELECT COALESCE(p.supplier_invoice_no, p.invoice_no) as invoice_no, p.date, i.id as item_id, i.name as item_name, i.base_unit,
+        "SELECT COALESCE(NULLIF(TRIM(p.supplier_invoice_no), ''), p.invoice_no) as invoice_no, p.date, i.id as item_id, i.name as item_name, i.base_unit,
                 pl.qty, pl.unit, pl.rate, pl.taxable,
                 (COALESCE(pl.cgst, 0) + COALESCE(pl.sgst, 0) + COALESCE(pl.igst, 0)) as line_tax
          FROM purchases p
@@ -3114,6 +3860,90 @@ pub fn get_party_items_report_inner(
             taxable,
             tax_amount: line_tax,
             total_amount: line_total,
+        });
+    }
+
+    // Deduct active Debit Notes (if purchased_from) or Credit Notes (if sold_to)
+    let ret_sql = if is_purchase {
+        "SELECT dn.invoice_no, dn.date, i.id as item_id, i.name as item_name, i.base_unit,
+                dnl.qty, dnl.unit, dnl.rate, dnl.taxable,
+                (COALESCE(dnl.cgst, 0) + COALESCE(dnl.sgst, 0) + COALESCE(dnl.igst, 0)) as line_tax
+         FROM debit_notes dn
+         JOIN debit_note_lines dnl ON dn.invoice_no = dnl.invoice_no
+         JOIN items i ON dnl.item_id = i.id
+         WHERE dn.party_id = ?1 AND dn.date >= ?2 AND dn.date <= ?3 AND COALESCE(dn.status, 'active') <> 'cancelled'
+         ORDER BY i.name ASC, dn.date DESC, dn.invoice_no DESC"
+    } else {
+        "SELECT cn.invoice_no, cn.date, i.id as item_id, i.name as item_name, i.base_unit,
+                cnl.qty, cnl.unit, cnl.rate, cnl.taxable,
+                (COALESCE(cnl.cgst, 0) + COALESCE(cnl.sgst, 0) + COALESCE(cnl.igst, 0)) as line_tax
+         FROM credit_notes cn
+         JOIN credit_note_lines cnl ON cn.invoice_no = cnl.invoice_no
+         JOIN items i ON cnl.item_id = i.id
+         WHERE cn.party_id = ?1 AND cn.date >= ?2 AND cn.date <= ?3 AND COALESCE(cn.status, 'active') <> 'cancelled'
+         ORDER BY i.name ASC, cn.date DESC, cn.invoice_no DESC"
+    };
+
+    let mut ret_stmt = conn.prepare(ret_sql).map_err(|e| e.to_string())?;
+    let ret_rows = ret_stmt.query_map(params![party_id, from_date, to_date], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, i64>(7)?,
+            row.get::<_, i64>(8)?,
+            row.get::<_, i64>(9)?,
+        ))
+    }).map_err(|e| e.to_string())?;
+
+    for r in ret_rows {
+        let (ret_no, date, item_id, item_name, base_unit, qty, unit, rate, taxable, line_tax) = r.map_err(|e| e.to_string())?;
+        let base_qty = get_qty_in_base_unit(conn, item_id, qty, &unit).unwrap_or(qty);
+        let rate_in_base = if unit.eq_ignore_ascii_case(&base_unit) {
+            rate
+        } else {
+            let factor: Option<i64> = conn.query_row(
+                "SELECT factor_to_base FROM item_units WHERE item_id = ?1 AND LOWER(unit_name) = LOWER(?2)",
+                params![item_id, unit],
+                |r| r.get(0),
+            ).optional().unwrap_or(None);
+            if let Some(f) = factor {
+                if f > 0 { (rate * 1000) / f } else { rate }
+            } else {
+                rate
+            }
+        };
+        let line_total = taxable + line_tax;
+        let entry = map.entry(item_id).or_insert_with(|| ItemAccumulator {
+            item_name,
+            base_unit: base_unit.clone(),
+            distinct_invoices: HashSet::new(),
+            total_qty: 0,
+            total_taxable: 0,
+            total_amount: 0,
+            min_rate: i64::MAX,
+            max_rate: i64::MIN,
+            last_rate: rate_in_base,
+            last_date: date.clone(),
+            bills: Vec::new(),
+        });
+        entry.distinct_invoices.insert(ret_no.clone());
+        entry.total_qty -= base_qty;
+        entry.total_taxable -= taxable;
+        entry.total_amount -= line_total;
+        entry.bills.push(PartyItemBillDetail {
+            invoice_no: ret_no,
+            date,
+            qty: -base_qty,
+            unit: base_unit,
+            rate: rate_in_base,
+            taxable: -taxable,
+            tax_amount: -line_tax,
+            total_amount: -line_total,
         });
     }
 

@@ -18,7 +18,9 @@ export function AlterationHistoryModal({
   entityType,
   entityId,
   title,
+  lang = "en",
 }: AlterationHistoryModalProps) {
+  const isHi = lang === "hi";
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +56,11 @@ export function AlterationHistoryModal({
 
   const renderDiff = (beforeJson: string | null, afterJson: string | null) => {
     if (!beforeJson && !afterJson) {
-      return <div className="text-muted text-xs italic">कोई विवरण उपलब्ध नहीं (No changes recorded)</div>;
+      return (
+        <div className="text-muted text-xs italic">
+          {isHi ? "कोई विवरण उपलब्ध नहीं" : "No changes recorded"}
+        </div>
+      );
     }
 
     let beforeObj: Record<string, any> | null = null;
@@ -75,15 +81,19 @@ export function AlterationHistoryModal({
       );
 
       if (changedKeys.length === 0) {
-        return <div className="text-muted text-xs">कोई फ़ील्ड नहीं बदली (No fields changed)</div>;
+        return (
+          <div className="text-muted text-xs">
+            {isHi ? "कोई फ़ील्ड नहीं बदली" : "No fields changed"}
+          </div>
+        );
       }
 
       return (
         <div className="space-y-1.5 font-mono text-xs">
           <div className="grid grid-cols-12 gap-2 text-[11px] font-bold text-slate-500 uppercase border-b border-border pb-1">
-            <div className="col-span-3">फ़ील्ड (Field)</div>
-            <div className="col-span-4 text-rose-700">पुराना मान (Old Value)</div>
-            <div className="col-span-5 text-emerald-700">नया मान (New Value)</div>
+            <div className="col-span-3">{isHi ? "फ़ील्ड" : "Field"}</div>
+            <div className="col-span-4 text-rose-700">{isHi ? "पुराना मान" : "Old Value"}</div>
+            <div className="col-span-5 text-emerald-700">{isHi ? "नया मान" : "New Value"}</div>
           </div>
           {changedKeys.map((key) => {
             const oldVal = beforeObj![key];
@@ -137,17 +147,21 @@ export function AlterationHistoryModal({
             </div>
             <div>
               <h3 className="font-serif text-sm sm:text-base font-bold text-ink">
-                {title || "बदलाव का इतिहास (Alteration History)"}
+                {title || (isHi ? "बदलाव का इतिहास" : "Alteration History")}
               </h3>
               <p className="text-[11px] text-muted">
-                {entityType && entityId ? `${entityType} #${entityId}` : "सभी ऑडिट रिकॉर्ड्स (Audit Log)"}
+                {entityType && entityId
+                  ? `${entityType} #${entityId}`
+                  : isHi
+                  ? "सभी ऑडिट रिकॉर्ड्स"
+                  : "All Audit Records"}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-paper transition-all"
-            title="बंद करें"
+            title={isHi ? "बंद करें" : "Close"}
           >
             <X size={18} />
           </button>
@@ -158,7 +172,7 @@ export function AlterationHistoryModal({
           {loading ? (
             <div className="py-12 text-center text-muted text-xs flex flex-col items-center gap-2">
               <div className="w-6 h-6 border-2 border-forest border-t-transparent rounded-full animate-spin" />
-              <span>लोड हो रहा है...</span>
+              <span>{isHi ? "लोड हो रहा है..." : "Loading..."}</span>
             </div>
           ) : error ? (
             <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg text-xs flex items-center gap-2">
@@ -168,9 +182,13 @@ export function AlterationHistoryModal({
           ) : logs.length === 0 ? (
             <div className="py-12 text-center text-muted text-xs">
               <History size={32} className="mx-auto mb-2 opacity-40" />
-              <p className="font-semibold text-slate-700">कोई बदलाव इतिहास नहीं मिला</p>
+              <p className="font-semibold text-slate-700">
+                {isHi ? "कोई बदलाव इतिहास नहीं मिला" : "No alteration history found"}
+              </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                इस रिकॉर्ड में अभी तक कोई बदलाव नहीं किया गया है।
+                {isHi
+                  ? "इस रिकॉर्ड में अभी तक कोई बदलाव नहीं किया गया है।"
+                  : "No changes have been recorded for this entry yet."}
               </p>
             </div>
           ) : (

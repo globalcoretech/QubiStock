@@ -21,6 +21,7 @@ import {
   ExpiredBatchInfo,
   NearExpiryBatchInfo,
   ExpiryWriteoffReportRow,
+  ProFeatureId,
 } from "../types";
 import { Translations, Language } from "../i18n";
 import { FeedbackBanner } from "../components/FeedbackBanner";
@@ -28,6 +29,15 @@ import { Pagination } from "../components/Pagination";
 import { SearchableSelect } from "../components/SearchableSelect";
 import {
   DuotoneChart,
+  DuotoneReceipt,
+  DuotoneTruck,
+  FileText,
+  Tags,
+  BarChart3,
+  SlidersHorizontal,
+  Package,
+  Users,
+  AlertCircle,
   Download,
   Printer,
   Search,
@@ -35,7 +45,7 @@ import {
   ChevronRight,
   X,
 } from "../components/icons";
-import { formatCurrency, formatDate } from "../utils/formatters";
+import { formatCurrency, formatDate, formatQty } from "../utils/formatters";
 import {
   localDateIso,
   localTodayIso,
@@ -71,6 +81,7 @@ interface ReportsViewProps {
   t: Translations;
   lang: Language;
   currentUser?: SessionUser | null;
+  onOpenProFeature?: (featureId: ProFeatureId) => void;
 }
 
 // CSV Export Helper with UTF-8 BOM (\uFEFF)
@@ -93,6 +104,110 @@ function exportToCsv(filename: string, headers: string[], rows: (string | number
   URL.revokeObjectURL(url);
 }
 
+interface ReportTheme {
+  pill: string;
+  headerBorder: string;
+  iconBg: string;
+  badge: string;
+  kpiCard: string;
+  kpiLabel: string;
+  kpiValue: string;
+  renderIcon: (size: number) => React.ReactNode;
+}
+
+const REPORT_TAB_THEMES: Record<ReportTab, ReportTheme> = {
+  sales_reg: {
+    pill: "bg-emerald-600 text-white shadow-xs",
+    headerBorder: "border-t-emerald-600",
+    iconBg: "bg-emerald-100 text-emerald-800",
+    badge: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    kpiCard: "bg-gradient-to-br from-emerald-50/90 to-emerald-100/50 border-emerald-200/90",
+    kpiLabel: "text-emerald-900",
+    kpiValue: "text-emerald-950",
+    renderIcon: (s) => <DuotoneReceipt size={s} />,
+  },
+  purchase_reg: {
+    pill: "bg-blue-600 text-white shadow-xs",
+    headerBorder: "border-t-blue-600",
+    iconBg: "bg-blue-100 text-blue-800",
+    badge: "bg-blue-50 text-blue-800 border-blue-200",
+    kpiCard: "bg-gradient-to-br from-blue-50/90 to-blue-100/50 border-blue-200/90",
+    kpiLabel: "text-blue-900",
+    kpiValue: "text-blue-950",
+    renderIcon: (s) => <DuotoneTruck size={s} />,
+  },
+  gst_summary: {
+    pill: "bg-indigo-600 text-white shadow-xs",
+    headerBorder: "border-t-indigo-600",
+    iconBg: "bg-indigo-100 text-indigo-800",
+    badge: "bg-indigo-50 text-indigo-800 border-indigo-200",
+    kpiCard: "bg-gradient-to-br from-indigo-50/90 to-indigo-100/50 border-indigo-200/90",
+    kpiLabel: "text-indigo-900",
+    kpiValue: "text-indigo-950",
+    renderIcon: (s) => <FileText size={s} />,
+  },
+  hsn_summary: {
+    pill: "bg-teal-600 text-white shadow-xs",
+    headerBorder: "border-t-teal-600",
+    iconBg: "bg-teal-100 text-teal-800",
+    badge: "bg-teal-50 text-teal-800 border-teal-200",
+    kpiCard: "bg-gradient-to-br from-teal-50/90 to-teal-100/50 border-teal-200/90",
+    kpiLabel: "text-teal-900",
+    kpiValue: "text-teal-950",
+    renderIcon: (s) => <Tags size={s} />,
+  },
+  profit_report: {
+    pill: "bg-amber-600 text-white shadow-xs",
+    headerBorder: "border-t-amber-600",
+    iconBg: "bg-amber-100 text-amber-800",
+    badge: "bg-amber-50 text-amber-900 border-amber-200",
+    kpiCard: "bg-gradient-to-br from-amber-50/90 to-amber-100/50 border-amber-200/90",
+    kpiLabel: "text-amber-900",
+    kpiValue: "text-amber-950",
+    renderIcon: (s) => <BarChart3 size={s} />,
+  },
+  sales_gst_mode: {
+    pill: "bg-slate-700 text-white shadow-xs",
+    headerBorder: "border-t-slate-600",
+    iconBg: "bg-slate-200 text-slate-800",
+    badge: "bg-slate-100 text-slate-800 border-slate-300",
+    kpiCard: "bg-gradient-to-br from-slate-50/90 to-slate-100/70 border-slate-300/90",
+    kpiLabel: "text-slate-700",
+    kpiValue: "text-slate-900",
+    renderIcon: (s) => <SlidersHorizontal size={s} />,
+  },
+  item_parties: {
+    pill: "bg-cyan-600 text-white shadow-xs",
+    headerBorder: "border-t-cyan-600",
+    iconBg: "bg-cyan-100 text-cyan-800",
+    badge: "bg-cyan-50 text-cyan-800 border-cyan-200",
+    kpiCard: "bg-gradient-to-br from-cyan-50/90 to-cyan-100/50 border-cyan-200/90",
+    kpiLabel: "text-cyan-900",
+    kpiValue: "text-cyan-950",
+    renderIcon: (s) => <Package size={s} />,
+  },
+  party_items: {
+    pill: "bg-cyan-600 text-white shadow-xs",
+    headerBorder: "border-t-cyan-600",
+    iconBg: "bg-cyan-100 text-cyan-800",
+    badge: "bg-cyan-50 text-cyan-800 border-cyan-200",
+    kpiCard: "bg-gradient-to-br from-cyan-50/90 to-cyan-100/50 border-cyan-200/90",
+    kpiLabel: "text-cyan-900",
+    kpiValue: "text-cyan-950",
+    renderIcon: (s) => <Users size={s} />,
+  },
+  expiry_writeoffs: {
+    pill: "bg-rose-600 text-white shadow-xs",
+    headerBorder: "border-t-rose-600",
+    iconBg: "bg-rose-100 text-rose-800",
+    badge: "bg-rose-50 text-rose-800 border-rose-200",
+    kpiCard: "bg-gradient-to-br from-rose-50/90 to-rose-100/50 border-rose-200/90",
+    kpiLabel: "text-rose-900",
+    kpiValue: "text-rose-950",
+    renderIcon: (s) => <AlertCircle size={s} />,
+  },
+};
+
 export function ReportsView({
   settings,
   refreshTrigger,
@@ -102,6 +217,7 @@ export function ReportsView({
   t,
   lang,
   currentUser,
+  onOpenProFeature,
 }: ReportsViewProps) {
   const isStaff = currentUser?.role === "staff";
   const [activeTab, setActiveTab] = useState<ReportTab>("sales_reg");
@@ -367,67 +483,182 @@ export function ReportsView({
   const handleExportCsv = () => {
     const gstSuffix = withGst ? "GST" : "NoGST";
     if (activeTab === "sales_reg") {
-      const headers = [
-        "तारीख",
-        "बिल नं",
-        "ग्राहक का नाम",
-        "GSTIN",
-        "कर योग्य (₹)",
-        ...(withGst ? ["टैक्स (₹)"] : []),
-        "कुल बिल राशि (₹)",
-        "माध्यम",
-      ];
-      const rows = (salesReg?.entries || []).map((e) => [
+      const headers =
+        lang === "hi"
+          ? [
+              "तारीख",
+              "बिल नं",
+              "ग्राहक का नाम",
+              "GSTIN",
+              "कर योग्य (₹)",
+              ...(withGst ? ["टैक्स (₹)"] : []),
+              "कुल बिल राशि (₹)",
+              "माध्यम",
+              "स्थिति",
+            ]
+          : [
+              "Date",
+              "Invoice No",
+              "Customer Name",
+              "GSTIN",
+              "Taxable (₹)",
+              ...(withGst ? ["GST (₹)"] : []),
+              "Total Amount (₹)",
+              "Mode",
+              "Status",
+            ];
+      const rows = filteredEntries.map((e) => [
         formatDate(e.date),
         e.invoice_no,
         e.party_name,
-        e.party_gstin || "अपंजीकृत",
+        e.party_gstin || (lang === "hi" ? "अपंजीकृत" : "Unregistered"),
         (e.taxable / 100).toFixed(2),
-        ...(withGst ? [((e.cgst + e.sgst + e.igst) / 100).toFixed(2)] : []),
-        (e.total / 100).toFixed(2),
+        ...(withGst ? [(((e.cgst || 0) + (e.sgst || 0) + (e.igst || 0)) / 100).toFixed(2)] : []),
+        ((withGst ? e.total : e.taxable) / 100).toFixed(2),
         e.payment_mode,
+        e.status || "active",
       ]);
       exportToCsv(`Sales_Register_${fromDate}_to_${toDate}_${gstSuffix}.csv`, headers, rows);
     } else if (activeTab === "purchase_reg") {
-      const headers = [
-        "तारीख",
-        "बिल नं",
-        "सप्लायर का नाम",
-        "GSTIN",
-        "कर योग्य (₹)",
-        ...(withGst ? ["टैक्स (₹)"] : []),
-        "कुल राशि (₹)",
-      ];
-      const rows = (purchaseReg?.entries || []).map((e) => [
+      const headers =
+        lang === "hi"
+          ? [
+              "तारीख",
+              "बिल नं",
+              "सप्लायर का नाम",
+              "GSTIN",
+              "कर योग्य (₹)",
+              ...(withGst ? ["टैक्स (₹)"] : []),
+              "कुल राशि (₹)",
+              "स्थिति",
+            ]
+          : [
+              "Date",
+              "Invoice No",
+              "Supplier Name",
+              "GSTIN",
+              "Taxable (₹)",
+              ...(withGst ? ["GST (₹)"] : []),
+              "Total Amount (₹)",
+              "Status",
+            ];
+      const rows = filteredEntries.map((e) => [
         formatDate(e.date),
         e.invoice_no,
         e.party_name,
         e.party_gstin || "-",
         (e.taxable / 100).toFixed(2),
-        ...(withGst ? [((e.cgst + e.sgst + e.igst) / 100).toFixed(2)] : []),
-        (e.total / 100).toFixed(2),
+        ...(withGst ? [(((e.cgst || 0) + (e.sgst || 0) + (e.igst || 0)) / 100).toFixed(2)] : []),
+        ((withGst ? e.total : e.taxable) / 100).toFixed(2),
+        e.status || "active",
       ]);
       exportToCsv(`Purchase_Register_${fromDate}_to_${toDate}_${gstSuffix}.csv`, headers, rows);
+    } else if (activeTab === "gst_summary" && gstSummary) {
+      const headers =
+        lang === "hi"
+          ? ["मद / विवरण", "कर योग्य राशि (₹)", "CGST (₹)", "SGST (₹)", "IGST (₹)", "कुल GST (₹)"]
+          : ["Particulars", "Taxable Value (₹)", "CGST (₹)", "SGST (₹)", "IGST (₹)", "Total GST (₹)"];
+      const rows: (string | number)[][] = [
+        [
+          lang === "hi" ? "आउटपुट GST (बिक्री - रिटर्न)" : "Output GST (Sales net of Returns)",
+          (gstSummary.output_taxable / 100).toFixed(2),
+          (gstSummary.output_cgst / 100).toFixed(2),
+          (gstSummary.output_sgst / 100).toFixed(2),
+          (gstSummary.output_igst / 100).toFixed(2),
+          (gstSummary.output_total_gst / 100).toFixed(2),
+        ],
+        [
+          lang === "hi" ? "इनपुट ITC (योग्य खरीदी - रिटर्न)" : "Input ITC (Eligible Purchases net of Returns)",
+          (gstSummary.input_taxable_eligible / 100).toFixed(2),
+          (gstSummary.input_cgst / 100).toFixed(2),
+          (gstSummary.input_sgst / 100).toFixed(2),
+          (gstSummary.input_igst / 100).toFixed(2),
+          (gstSummary.input_total_gst / 100).toFixed(2),
+        ],
+        [
+          lang === "hi" ? "शुद्ध देय GST (Net Payable)" : "Net GST Payable",
+          "0.00",
+          (gstSummary.net_cgst_payable / 100).toFixed(2),
+          (gstSummary.net_sgst_payable / 100).toFixed(2),
+          (gstSummary.net_igst_payable / 100).toFixed(2),
+          (gstSummary.net_total_payable / 100).toFixed(2),
+        ],
+      ];
+      exportToCsv(`GST_Summary_${fromDate}_to_${toDate}.csv`, headers, rows);
+    } else if (activeTab === "hsn_summary" && hsnSummary) {
+      const headers =
+        lang === "hi"
+          ? ["HSN कोड", "सामान", "मात्रा", "यूनिट", "कर योग्य मूल्य (₹)", "CGST (₹)", "SGST (₹)", "IGST (₹)", "कुल टैक्स (₹)", "कुल राशि (₹)"]
+          : ["HSN Code", "Items", "Qty", "Unit", "Taxable Value (₹)", "CGST (₹)", "SGST (₹)", "IGST (₹)", "Total Tax (₹)", "Total Value (₹)"];
+      const rows = filteredEntries.map((h) => [
+        h.hsn === "NO_HSN" ? (lang === "hi" ? "अन्य / बिना HSN" : "Other / No HSN") : h.hsn,
+        h.item_names || "-",
+        formatQty(h.total_qty || 0),
+        h.base_unit || "-",
+        ((h.taxable_value || 0) / 100).toFixed(2),
+        ((h.cgst || 0) / 100).toFixed(2),
+        ((h.sgst || 0) / 100).toFixed(2),
+        ((h.igst || 0) / 100).toFixed(2),
+        ((h.total_tax || 0) / 100).toFixed(2),
+        ((h.total_value || 0) / 100).toFixed(2),
+      ]);
+      exportToCsv(`HSN_Summary_${fromDate}_to_${toDate}.csv`, headers, rows);
+    } else if (activeTab === "profit_report" && profitReport) {
+      const headers =
+        lang === "hi"
+          ? ["सामान", "बिक्री मात्रा", "यूनिट", "कर योग्य बिक्री (₹)", "लागत (₹)", "सकल लाभ (₹)", "मार्जिन (%)"]
+          : ["Item", "Qty Sold", "Unit", "Revenue (₹)", "Cost (₹)", "Profit (₹)", "Margin (%)"];
+      const rows: (string | number)[][] = filteredEntries.map((p) => [
+        p.item_name,
+        formatQty(p.qty_sold || 0),
+        p.base_unit || "-",
+        ((p.taxable_sale || 0) / 100).toFixed(2),
+        ((p.cost_amount || 0) / 100).toFixed(2),
+        ((p.profit_without_gst || 0) / 100).toFixed(2),
+        `${(p.margin_percent || 0).toFixed(2)}%`,
+      ]);
+      rows.push([
+        lang === "hi" ? "एक्सपायरी नुकसान (Write-Off Loss)" : "Expiry Write-Off Loss",
+        "-",
+        "-",
+        "-",
+        "-",
+        `-${((profitReport.writeoff_loss || 0) / 100).toFixed(2)}`,
+        "-",
+      ]);
+      rows.push([
+        lang === "hi" ? "शुद्ध लाभ (Net Profit)" : "Net Profit After Write-Offs",
+        "-",
+        "-",
+        (profitReport.total_taxable_sale / 100).toFixed(2),
+        (profitReport.total_cost / 100).toFixed(2),
+        (((profitReport.net_profit_after_writeoffs ?? profitReport.total_profit_without_gst) || 0) / 100).toFixed(2),
+        "-",
+      ]);
+      exportToCsv(`Profit_Report_${fromDate}_to_${toDate}.csv`, headers, rows);
     } else if (activeTab === "sales_gst_mode" && salesGstModeReport) {
-      const { headers, rows } = prepareSalesGstModeCsv(salesGstModeReport);
+      const { headers, rows } = prepareSalesGstModeCsv(salesGstModeReport, lang);
       exportToCsv(`Sales_Profit_GST_Mode_${fromDate}_to_${toDate}.csv`, headers, rows);
     } else if (activeTab === "item_parties" && itemPartiesReport) {
-      const { headers, rows } = prepareItemPartiesCsv(itemPartiesReport);
+      const { headers, rows } = prepareItemPartiesCsv(itemPartiesReport, lang);
       const safeName = (itemPartiesReport.item_name || "item").replace(/[^a-zA-Z0-9_\u0900-\u097F]/g, "_");
       exportToCsv(`Item_Parties_${safeName}_${itemPartiesReport.direction}_${fromDate}_to_${toDate}.csv`, headers, rows);
     } else if (activeTab === "party_items" && partyItemsReport) {
-      const { headers, rows } = preparePartyItemsCsv(partyItemsReport);
+      const { headers, rows } = preparePartyItemsCsv(partyItemsReport, lang);
       const safeName = (partyItemsReport.party_name || "party").replace(/[^a-zA-Z0-9_\u0900-\u097F]/g, "_");
       exportToCsv(`Party_Items_${safeName}_${partyItemsReport.direction}_${fromDate}_to_${toDate}.csv`, headers, rows);
     } else if (activeTab === "expiry_writeoffs") {
-      const headers = ["Write-Off No", "Date", "Item", "Godown", "Batch No", "Expiry", "Qty", "Unit", "Est. Loss (INR)", "Reason"];
+      const headers =
+        lang === "hi"
+          ? ["राइट-ऑफ नं", "तारीख", "सामान", "गोदाम", "बैच नं", "एक्सपायरी", "मात्रा", "यूनिट", "अनुमानित नुकसान (₹)", "कारण"]
+          : ["Write-Off No", "Date", "Item", "Godown", "Batch No", "Expiry", "Qty", "Unit", "Est. Loss (INR)", "Reason"];
       const rows = writeoffRows.map((w) => [
         w.writeoff_no,
-        w.date,
+        formatDate(w.date),
         w.item_name,
         w.godown_name,
         w.batch_no || "-",
-        w.expiry || "-",
+        w.expiry ? formatDate(w.expiry) : "-",
         (w.qty / 1000).toFixed(2),
         w.unit,
         (w.loss_paise / 100).toFixed(2),
@@ -477,7 +708,7 @@ export function ReportsView({
     ? [
         {
           invoice_no: "GST-OUT",
-          party_name: "बिक्री (Output Taxable)",
+          party_name: lang === "hi" ? "बिक्री (Output Taxable)" : "Output Taxable (Sales)",
           taxable: gstSummary.output_taxable,
           total_tax: gstSummary.output_total_gst,
           total_amount: gstSummary.output_taxable + gstSummary.output_total_gst,
@@ -485,7 +716,7 @@ export function ReportsView({
         },
         {
           invoice_no: "GST-IN",
-          party_name: "खरीदी (Input Eligible)",
+          party_name: lang === "hi" ? "खरीदी (Input Eligible)" : "Input Eligible (Purchases)",
           taxable: gstSummary.input_taxable_eligible,
           total_tax: gstSummary.input_total_gst,
           total_amount: gstSummary.input_taxable_eligible + gstSummary.input_total_gst,
@@ -493,7 +724,7 @@ export function ReportsView({
         },
         {
           invoice_no: "GST-NET",
-          party_name: "शुद्ध देयता (Net GST Payable)",
+          party_name: lang === "hi" ? "शुद्ध देयता (Net GST Payable)" : "Net GST Payable",
           taxable: 0,
           total_tax: gstSummary.net_total_payable,
           total_amount: gstSummary.net_total_payable,
@@ -524,15 +755,37 @@ export function ReportsView({
   const totalEntries = filteredEntries.length;
   const paginatedEntries = filteredEntries.slice((page - 1) * pageSize, page * pageSize);
 
-  // Totals for KPI cards on standard tabs
-  const currentTotal =
-    activeTab === "sales_reg" ? salesReg?.grand_total || 0 : purchaseReg?.grand_total || 0;
-  const currentTaxable =
-    activeTab === "sales_reg" ? salesReg?.total_taxable || 0 : purchaseReg?.total_taxable || 0;
-  const currentTax =
-    activeTab === "sales_reg"
+  const activeEntryCount = activeDataEntries.filter((e) => e.status !== "cancelled").length;
+
+  // Totals for KPI cards & Summary Chart on standard 5 tabs
+  let currentTotal = 0;
+  let currentTaxable = 0;
+  let currentTax = 0;
+  if (activeTab === "sales_reg") {
+    currentTaxable = salesReg?.total_taxable || 0;
+    currentTax = withGst
       ? (salesReg?.total_cgst || 0) + (salesReg?.total_sgst || 0) + (salesReg?.total_igst || 0)
-      : (purchaseReg?.total_cgst || 0) + (purchaseReg?.total_sgst || 0) + (purchaseReg?.total_igst || 0);
+      : 0;
+    currentTotal = withGst ? salesReg?.grand_total || 0 : currentTaxable;
+  } else if (activeTab === "purchase_reg") {
+    currentTaxable = purchaseReg?.total_taxable || 0;
+    currentTax = withGst
+      ? (purchaseReg?.total_cgst || 0) + (purchaseReg?.total_sgst || 0) + (purchaseReg?.total_igst || 0)
+      : 0;
+    currentTotal = withGst ? purchaseReg?.grand_total || 0 : currentTaxable;
+  } else if (activeTab === "gst_summary") {
+    currentTaxable = gstSummary?.output_taxable || 0;
+    currentTax = gstSummary?.net_total_payable || 0;
+    currentTotal = (gstSummary?.output_taxable || 0) + (gstSummary?.output_total_gst || 0);
+  } else if (activeTab === "hsn_summary") {
+    currentTaxable = hsnSummary?.total_taxable || 0;
+    currentTax = hsnSummary?.total_tax || 0;
+    currentTotal = hsnSummary?.grand_total || 0;
+  } else if (activeTab === "profit_report") {
+    currentTaxable = profitReport?.total_taxable_sale || 0;
+    currentTotal = profitReport?.total_gross_sale || 0;
+    currentTax = Math.max(0, currentTotal - currentTaxable);
+  }
 
   // Options for Item select
   const itemOptions: SearchableOption[] = useMemo(
@@ -555,10 +808,10 @@ export function ReportsView({
         subLabel: p.village || p.phone || undefined,
         badge:
           p.party_type === "supplier"
-            ? "सप्लायर"
+            ? lang === "hi" ? "सप्लायर" : "Supplier"
             : p.party_type === "customer"
-            ? "ग्राहक"
-            : "दोनों",
+            ? lang === "hi" ? "ग्राहक" : "Customer"
+            : lang === "hi" ? "दोनों" : "Both",
       })),
     [partyList]
   );
@@ -636,44 +889,61 @@ export function ReportsView({
     return groupName;
   };
 
-  return (
-    <div className="h-full max-h-full flex flex-col justify-between overflow-hidden gap-2 text-ink font-body select-none">
-      {/* 1. Header with Indigo Color Strip + Tabs on One Line + Export Buttons */}
-      <div className="bg-surface border border-border border-t-4 border-t-indigo-600 rounded-panel p-2 px-3.5 shadow-2xs flex items-center justify-between gap-3 flex-shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-800 flex items-center justify-center flex-shrink-0">
-            <DuotoneChart size={20} />
-          </div>
-          <h2 className="font-serif text-base sm:text-lg font-bold tracking-tight text-ink whitespace-nowrap">
-            {lang === "hi" ? "व्यापार रिपोर्ट्स" : "Reports"}
-          </h2>
+  const activeTheme = REPORT_TAB_THEMES[activeTab] || REPORT_TAB_THEMES.sales_reg;
+  const activeTabDef = tabs.find((tb) => tb.id === activeTab);
 
-          {/* All 8 Tabs in a Single Scrollable Strip */}
-          <div className="flex items-center gap-1 bg-paper border border-border p-0.5 rounded-lg ml-2 overflow-x-auto max-w-[calc(100vw-360px)]">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                data-testid={tab.testId}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  setPage(1);
-                  setSearchFilter("");
-                }}
-                className={`px-3 py-1 text-xs font-bold rounded-md transition-all whitespace-nowrap ${
-                  activeTab === tab.id
-                    ? "bg-indigo-600 text-white shadow-xs"
-                    : "text-muted hover:text-ink hover:bg-forest/5"
-                }`}
+  return (
+    <div className="print-area h-full max-h-full flex flex-col justify-between overflow-hidden gap-2 text-ink font-body select-none">
+      {/* 1. Header with Color-Coded Strip + Compact Wrap Tabs + Export Buttons */}
+      <div className={`bg-surface border border-border border-t-4 ${activeTheme.headerBorder} rounded-panel p-2 px-3 shadow-2xs flex items-center justify-between gap-2 flex-shrink-0`}>
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className={`w-8 h-8 rounded-lg ${activeTheme.iconBg} flex items-center justify-center flex-shrink-0 transition-colors`}>
+            {activeTheme.renderIcon(18) || <DuotoneChart size={18} />}
+          </div>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <h2 className="font-serif text-base font-bold tracking-tight text-ink whitespace-nowrap">
+              {lang === "hi" ? "व्यापार रिपोर्ट्स" : "Reports"}
+            </h2>
+            {activeTabDef && (
+              <span
+                data-testid="active-report-badge"
+                className={`hidden xl:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${activeTheme.badge}`}
               >
-                {tab.title}
-              </button>
-            ))}
+                {activeTabDef.title}
+              </span>
+            )}
+          </div>
+
+          {/* All Tabs in a Compact Wrap Strip (zero horizontal or page-level scrollbar at 1366x768) */}
+          <div className="no-print flex flex-wrap items-center gap-1 bg-paper border border-border p-0.5 rounded-lg ml-1">
+            {tabs.map((tab) => {
+              const th = REPORT_TAB_THEMES[tab.id];
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={tab.testId}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setPage(1);
+                    setSearchFilter("");
+                  }}
+                  className={`px-2 py-1 text-[11px] font-bold rounded-md transition-all whitespace-nowrap inline-flex items-center gap-1 cursor-pointer ${
+                    activeTab === tab.id
+                      ? th.pill
+                      : "text-muted hover:text-ink hover:bg-forest/5"
+                  }`}
+                >
+                  {th.renderIcon(12)}
+                  <span>{tab.title}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
         {/* Export Buttons on Top Right */}
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="no-print flex items-center gap-1.5 flex-shrink-0">
           <button
             type="button"
             data-testid="report-csv-btn"
@@ -693,13 +963,39 @@ export function ReportsView({
             <Printer size={14} />
             <span className="hidden sm:inline">{lang === "hi" ? "प्रिंट" : "Print"}</span>
           </button>
+          <button
+            type="button"
+            data-testid="reports-pro-gstr_json_export"
+            onClick={() => onOpenProFeature?.("gstr_json_export")}
+            className="px-2.5 py-1.5 rounded-lg border border-amber-200/90 bg-white/75 backdrop-blur-xs opacity-85 hover:opacity-100 hover:bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+            title={lang === "hi" ? "Pro फ़ीचर अनलॉक करें" : "Unlock 1-Click GSTR-1 / GSTR-3B JSON"}
+          >
+            <span>🔒</span>
+            <span>{lang === "hi" ? "GSTR-1/3B JSON" : "1-Click GSTR-1 / 3B JSON"}</span>
+            <span className="px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+              PRO
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="reports-pro-ca_excel_pack"
+            onClick={() => onOpenProFeature?.("gstr_json_export")}
+            className="px-2.5 py-1.5 rounded-lg border border-amber-200/90 bg-white/75 backdrop-blur-xs opacity-85 hover:opacity-100 hover:bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+            title={lang === "hi" ? "CA Excel पैक (Pro)" : "CA Excel Pack (Pro)"}
+          >
+            <span>📊</span>
+            <span>{lang === "hi" ? "CA Excel पैक" : "CA Excel Pack"}</span>
+            <span className="px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+              PRO
+            </span>
+          </button>
         </div>
       </div>
 
       <FeedbackBanner feedback={feedback} />
 
       {/* 2. One-Line Filter Strip: Date chips + Custom range + contextual controls */}
-      <div className="bg-surface border border-border rounded-panel p-2 px-3 shadow-2xs flex flex-wrap items-center justify-between gap-2 flex-shrink-0 text-xs">
+      <div className="no-print bg-surface border border-border rounded-panel p-2 px-3 shadow-2xs flex flex-wrap items-center justify-between gap-2 flex-shrink-0 text-xs">
         {/* Left: Date Chips */}
         <div className="flex items-center gap-1">
           <button
@@ -1095,7 +1391,7 @@ export function ReportsView({
                     <button
                       type="button"
                       onClick={() => {
-                        const { headers, rows } = prepareGroupInvoicesCsv(drillDownGroup);
+                        const { headers, rows } = prepareGroupInvoicesCsv(drillDownGroup, lang);
                         exportToCsv(`Invoices_${drillDownGroup.group_key}_${fromDate}_to_${toDate}.csv`, headers, rows);
                       }}
                       className="px-2.5 py-1 rounded-lg border border-border bg-paper hover:bg-forest/10 text-xs font-bold flex items-center gap-1 shadow-2xs"
@@ -1781,15 +2077,21 @@ export function ReportsView({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="bg-rose-50 border border-rose-200 rounded-panel p-2.5">
-              <span className="text-[10px] font-bold uppercase text-rose-900 block">Expired Batches in Stock</span>
+              <span className="text-[10px] font-bold uppercase text-rose-900 block">
+                {lang === "hi" ? "स्टॉक में एक्सपायर्ड बैच" : "Expired Batches in Stock"}
+              </span>
               <div className="text-xl font-serif font-bold text-rose-950 mt-0.5">{expiredBatches.length}</div>
             </div>
             <div className="bg-amber-50 border border-amber-200 rounded-panel p-2.5">
-              <span className="text-[10px] font-bold uppercase text-amber-900 block">Expiring Within 60 Days</span>
+              <span className="text-[10px] font-bold uppercase text-amber-900 block">
+                {lang === "hi" ? "60 दिनों में एक्सपायर होने वाले" : "Expiring Within 60 Days"}
+              </span>
               <div className="text-xl font-serif font-bold text-amber-950 mt-0.5">{nearExpiryBatches.length}</div>
             </div>
             <div className="bg-red-50 border border-red-200 rounded-panel p-2.5">
-              <span className="text-[10px] font-bold uppercase text-red-900 block">Est. Write-Off Loss</span>
+              <span className="text-[10px] font-bold uppercase text-red-900 block">
+                {lang === "hi" ? "अनुमानित राइट-ऑफ नुकसान" : "Est. Write-Off Loss"}
+              </span>
               <div className="text-xl font-serif font-bold text-red-950 font-mono mt-0.5">
                 {formatCurrency(writeoffRows.reduce((s, r) => s + (r.loss_paise || 0), 0))}
               </div>
@@ -1799,24 +2101,28 @@ export function ReportsView({
           <div className="bg-surface border border-border rounded-panel overflow-hidden">
             <div className="px-3 py-2 bg-amber-50/70 border-b border-border text-xs font-bold text-amber-900">
               {expiryFilter === "expiring_30"
-                ? `Near-Expiry Batches (Next 30 Days as of ${toDate})`
-                : `Near-Expiry Batches (Next 60 Days as of ${toDate})`}
+                ? lang === "hi"
+                  ? `नज़दीकी एक्सपायरी बैच (अगले 30 दिन, ${formatDate(toDate)} तक)`
+                  : `Near-Expiry Batches (Next 30 Days as of ${formatDate(toDate)})`
+                : lang === "hi"
+                ? `नज़दीकी एक्सपायरी बैच (अगले 60 दिन, ${formatDate(toDate)} तक)`
+                : `Near-Expiry Batches (Next 60 Days as of ${formatDate(toDate)})`}
             </div>
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 border-b border-border text-[11px] text-muted uppercase">
                 <tr>
-                  <th className="py-2 px-3">Item</th>
-                  <th className="py-2 px-3">Batch No</th>
-                  <th className="py-2 px-3">Expiry / Days Left</th>
-                  <th className="py-2 px-3 text-right">Qty</th>
-                  {!isStaff && <th className="py-2 px-3 text-right">Est. Value</th>}
+                  <th className="py-2 px-3">{lang === "hi" ? "सामान" : "Item"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "बैच नं" : "Batch No"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "एक्सपायरी / शेष दिन" : "Expiry / Days Left"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "मात्रा" : "Qty"}</th>
+                  {!isStaff && <th className="py-2 px-3 text-right">{lang === "hi" ? "अनुमानित मूल्य" : "Est. Value"}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
                 {nearExpiryBatches.filter((b) => expiryFilter !== "expiring_30" || b.days_left <= 30).length === 0 ? (
                   <tr>
                     <td colSpan={isStaff ? 4 : 5} className="py-4 text-center text-muted">
-                      No batches expiring in this window.
+                      {lang === "hi" ? "इस अवधि में कोई एक्सपायर होने वाला बैच नहीं है।" : "No batches expiring in this window."}
                     </td>
                   </tr>
                 ) : (
@@ -1827,7 +2133,7 @@ export function ReportsView({
                         <td className="py-2 px-3 font-semibold">{b.item_name}</td>
                         <td className="py-2 px-3 font-mono font-bold text-amber-900">{b.batch_no}</td>
                         <td className="py-2 px-3 font-mono">
-                          {b.expiry} ({b.days_left}d)
+                          {formatDate(b.expiry)} ({b.days_left}{lang === "hi" ? " दिन" : "d"})
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-bold">
                           {(b.qty_base / 1000).toFixed(2)} {b.base_unit}
@@ -1847,28 +2153,32 @@ export function ReportsView({
           {expiryFilter === "all" && (
           <div className="bg-surface border border-border rounded-panel overflow-hidden">
             <div className="px-3 py-2 bg-rose-50/70 border-b border-border text-xs font-bold text-rose-900">
-              Expired Batches Currently in Stock (as of {toDate})
+              {lang === "hi"
+                ? `स्टॉक में वर्तमान एक्सपायर्ड बैच (${formatDate(toDate)} तक)`
+                : `Expired Batches Currently in Stock (as of ${formatDate(toDate)})`}
             </div>
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 border-b border-border text-[11px] text-muted uppercase">
                 <tr>
-                  <th className="py-2 px-3">Item</th>
-                  <th className="py-2 px-3">Batch No</th>
-                  <th className="py-2 px-3">Expiry</th>
-                  <th className="py-2 px-3 text-right">Available Qty</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "सामान" : "Item"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "बैच नं" : "Batch No"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "एक्सपायरी" : "Expiry"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "उपलब्ध मात्रा" : "Available Qty"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
                 {expiredBatches.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="py-4 text-center text-muted">No expired batches in stock.</td>
+                    <td colSpan={4} className="py-4 text-center text-muted">
+                      {lang === "hi" ? "स्टॉक में कोई एक्सपायर्ड बैच नहीं है।" : "No expired batches in stock."}
+                    </td>
                   </tr>
                 ) : (
                   expiredBatches.map((b, i) => (
                     <tr key={`${b.item_id}-${b.batch_no}-${i}`}>
                       <td className="py-2 px-3 font-semibold">{b.item_name}</td>
                       <td className="py-2 px-3 font-mono font-bold text-rose-800">{b.batch_no}</td>
-                      <td className="py-2 px-3 font-mono">{b.expiry || "-"}</td>
+                      <td className="py-2 px-3 font-mono">{b.expiry ? formatDate(b.expiry) : "-"}</td>
                       <td className="py-2 px-3 text-right font-mono font-bold">
                         {(b.qty_base / 1000).toFixed(2)} {b.base_unit}
                       </td>
@@ -1883,33 +2193,35 @@ export function ReportsView({
           {expiryFilter === "all" && (
           <div className="bg-surface border border-border rounded-panel overflow-hidden">
             <div className="px-3 py-2 bg-slate-50 border-b border-border text-xs font-bold text-ink">
-              Expiry Write-Off Loss Register
+              {lang === "hi" ? "एक्सपायरी राइट-ऑफ नुकसान रजिस्टर" : "Expiry Write-Off Loss Register"}
             </div>
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 border-b border-border text-[11px] text-muted uppercase">
                 <tr>
-                  <th className="py-2 px-3">Write-Off No</th>
-                  <th className="py-2 px-3">Date</th>
-                  <th className="py-2 px-3">Item</th>
-                  <th className="py-2 px-3">Batch / Expiry</th>
-                  <th className="py-2 px-3 text-right">Qty</th>
-                  <th className="py-2 px-3 text-right">Est. Loss</th>
-                  <th className="py-2 px-3">Reason</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "राइट-ऑफ नं" : "Write-Off No"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "तारीख" : "Date"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "सामान" : "Item"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "बैच / एक्सपायरी" : "Batch / Expiry"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "मात्रा" : "Qty"}</th>
+                  <th className="py-2 px-3 text-right">{lang === "hi" ? "अनुमानित नुकसान" : "Est. Loss"}</th>
+                  <th className="py-2 px-3">{lang === "hi" ? "कारण" : "Reason"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
                 {writeoffRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-4 text-center text-muted">No write-offs recorded in this period.</td>
+                    <td colSpan={7} className="py-4 text-center text-muted">
+                      {lang === "hi" ? "इस अवधि में कोई राइट-ऑफ दर्ज नहीं है।" : "No write-offs recorded in this period."}
+                    </td>
                   </tr>
                 ) : (
                   writeoffRows.map((w) => (
                     <tr key={w.writeoff_no}>
                       <td className="py-2 px-3 font-mono font-bold">{w.writeoff_no}</td>
-                      <td className="py-2 px-3 font-mono">{w.date}</td>
+                      <td className="py-2 px-3 font-mono">{formatDate(w.date)}</td>
                       <td className="py-2 px-3 font-semibold">{w.item_name}</td>
                       <td className="py-2 px-3 font-mono text-[11px]">
-                        {w.batch_no || "-"} {w.expiry ? `(${w.expiry})` : ""}
+                        {w.batch_no || "-"} {w.expiry ? `(${formatDate(w.expiry)})` : ""}
                       </td>
                       <td className="py-2 px-3 text-right font-mono">
                         {(w.qty / 1000).toFixed(2)} {w.unit}
@@ -1936,44 +2248,88 @@ export function ReportsView({
         activeTab !== "party_items" &&
         activeTab !== "expiry_writeoffs" && (
           <>
-            {/* 3. KPI Strip: 4 Vibrant Cards with Light Gradient */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-shrink-0">
-              <div className="bg-gradient-to-br from-indigo-50/90 to-indigo-100/50 border border-indigo-200/90 rounded-panel p-2.5 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-900 block">
-                  {lang === "hi" ? "कुल बिल राशि" : "Total Amount"}
-                </span>
-                <div className="text-xl sm:text-2xl font-serif font-bold text-indigo-950 num-tabular mt-0.5">
-                  {formatCurrency(currentTotal)}
+            {/* 3. KPI Strip: 4 Vibrant Cards with Active Report Accent */}
+            {activeTab === "profit_report" ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-shrink-0">
+                <div className={`${activeTheme.kpiCard} border rounded-panel p-2.5 shadow-2xs transition-colors`}>
+                  <span className={`text-[10px] font-bold uppercase tracking-wider ${activeTheme.kpiLabel} block`}>
+                    {lang === "hi" ? "कुल राजस्व (बिक्री)" : "Total Revenue"}
+                  </span>
+                  <div className={`text-xl sm:text-2xl font-serif font-bold ${activeTheme.kpiValue} num-tabular mt-0.5`}>
+                    {formatCurrency(profitReport?.total_taxable_sale || 0)}
+                  </div>
                 </div>
-              </div>
 
-              <div className="bg-gradient-to-br from-blue-50/90 to-blue-100/50 border border-blue-200/90 rounded-panel p-2.5 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-900 block">
-                  {lang === "hi" ? "कर योग्य मूल्य" : "Taxable Value"}
-                </span>
-                <div className="text-xl sm:text-2xl font-serif font-bold text-blue-950 num-tabular mt-0.5">
-                  {formatCurrency(currentTaxable)}
+                <div className="bg-gradient-to-br from-emerald-50/90 to-emerald-100/50 border border-emerald-200/90 rounded-panel p-2.5 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-900 block">
+                    {lang === "hi" ? "सकल लाभ (Gross Profit)" : "Gross Profit"}
+                  </span>
+                  <div className="text-xl sm:text-2xl font-serif font-bold text-emerald-950 num-tabular mt-0.5">
+                    {formatCurrency(profitReport?.total_profit_without_gst || 0)}
+                  </div>
                 </div>
-              </div>
 
-              <div className="bg-gradient-to-br from-emerald-50/90 to-emerald-100/50 border border-emerald-200/90 rounded-panel p-2.5 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-900 block">
-                  {lang === "hi" ? "कुल जीएसटी (टैक्स)" : "Total GST"}
-                </span>
-                <div className="text-xl sm:text-2xl font-serif font-bold text-emerald-950 num-tabular mt-0.5">
-                  {formatCurrency(currentTax)}
+                <div className="bg-gradient-to-br from-rose-50/90 to-rose-100/50 border border-rose-200/90 rounded-panel p-2.5 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-900 block">
+                    {lang === "hi" ? "राइट-ऑफ नुकसान" : "Write-Off Loss"}
+                  </span>
+                  <div className="text-xl sm:text-2xl font-serif font-bold text-rose-950 num-tabular mt-0.5">
+                    {formatCurrency(profitReport?.writeoff_loss || 0)}
+                  </div>
                 </div>
-              </div>
 
-              <div className="bg-gradient-to-br from-amber-50/90 to-amber-100/50 border border-amber-200/90 rounded-panel p-2.5 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block">
-                  {lang === "hi" ? "कुल प्रविष्टियां" : "Total Entries"}
-                </span>
-                <div className="text-xl sm:text-2xl font-serif font-bold text-amber-950 num-tabular mt-0.5">
-                  {activeDataEntries.length} {lang === "hi" ? "बिल / मद" : "entries"}
+                <div className="bg-gradient-to-br from-blue-50/90 to-blue-100/50 border border-blue-200/90 rounded-panel p-2.5 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-900 block">
+                    {lang === "hi" ? "शुद्ध लाभ (राइट-ऑफ के बाद)" : "Net Profit After Write-Offs"}
+                  </span>
+                  <div className="text-xl sm:text-2xl font-serif font-bold text-blue-950 num-tabular mt-0.5">
+                    {formatCurrency(profitReport?.net_profit_after_writeoffs ?? profitReport?.total_profit_without_gst ?? 0)}
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-shrink-0">
+                <div className={`${activeTheme.kpiCard} border rounded-panel p-2.5 shadow-2xs transition-colors`}>
+                  <span className={`text-[10px] font-bold uppercase tracking-wider ${activeTheme.kpiLabel} block`}>
+                    {activeTab === "gst_summary"
+                      ? lang === "hi" ? "कुल आउटपुट बिक्री" : "Output Total (Incl. GST)"
+                      : lang === "hi" ? "कुल बिल राशि" : "Total Amount"}
+                  </span>
+                  <div className={`text-xl sm:text-2xl font-serif font-bold ${activeTheme.kpiValue} num-tabular mt-0.5`}>
+                    {formatCurrency(currentTotal)}
+                  </div>
+                </div>
+
+                <div className="bg-gradient-to-br from-blue-50/90 to-blue-100/50 border border-blue-200/90 rounded-panel p-2.5 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-900 block">
+                    {lang === "hi" ? "कर योग्य मूल्य" : "Taxable Value"}
+                  </span>
+                  <div className="text-xl sm:text-2xl font-serif font-bold text-blue-950 num-tabular mt-0.5">
+                    {formatCurrency(currentTaxable)}
+                  </div>
+                </div>
+
+                <div className="bg-gradient-to-br from-emerald-50/90 to-emerald-100/50 border border-emerald-200/90 rounded-panel p-2.5 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-900 block">
+                    {activeTab === "gst_summary"
+                      ? lang === "hi" ? "शुद्ध देय जीएसटी" : "Net GST Payable"
+                      : lang === "hi" ? "कुल जीएसटी (टैक्स)" : "Total GST"}
+                  </span>
+                  <div className="text-xl sm:text-2xl font-serif font-bold text-emerald-950 num-tabular mt-0.5">
+                    {formatCurrency(currentTax)}
+                  </div>
+                </div>
+
+                <div className="bg-gradient-to-br from-amber-50/90 to-amber-100/50 border border-amber-200/90 rounded-panel p-2.5 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block">
+                    {lang === "hi" ? "कुल प्रविष्टियां" : "Total Entries"}
+                  </span>
+                  <div className="text-xl sm:text-2xl font-serif font-bold text-amber-950 num-tabular mt-0.5">
+                    {activeEntryCount} {lang === "hi" ? "बिल / मद" : "entries"}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* 4. Lower Area: Left Chart + Right Paginated Table */}
             <div className="grid grid-cols-12 gap-2.5 flex-1 min-h-0 overflow-hidden">
@@ -1987,7 +2343,13 @@ export function ReportsView({
                     {lang === "hi" ? "व्यापार सारांश ग्राफ" : "Summary Chart"}
                   </span>
                   <span className="text-[10px] font-bold bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded">
-                    {withGst ? "GST सहित" : "बिना GST"}
+                    {withGst
+                      ? lang === "hi"
+                        ? "GST सहित"
+                        : "With GST"
+                      : lang === "hi"
+                      ? "बिना GST"
+                      : "Without GST"}
                   </span>
                 </div>
 
@@ -1996,7 +2358,7 @@ export function ReportsView({
                   <div className="w-full space-y-2.5 px-2">
                     <div>
                       <div className="flex justify-between text-[11px] font-bold text-muted mb-0.5">
-                        <span>कर योग्य मूल्य</span>
+                        <span>{lang === "hi" ? "कर योग्य मूल्य" : "Taxable Value"}</span>
                         <span className="font-mono text-ink">{formatCurrency(currentTaxable)}</span>
                       </div>
                       <div className="h-3 w-full bg-border/50 rounded-full overflow-hidden">
@@ -2013,7 +2375,7 @@ export function ReportsView({
 
                     <div>
                       <div className="flex justify-between text-[11px] font-bold text-muted mb-0.5">
-                        <span>टैक्स (GST)</span>
+                        <span>{lang === "hi" ? "टैक्स (GST)" : "Tax (GST)"}</span>
                         <span className="font-mono text-ink">{formatCurrency(currentTax)}</span>
                       </div>
                       <div className="h-3 w-full bg-border/50 rounded-full overflow-hidden">
@@ -2030,12 +2392,12 @@ export function ReportsView({
 
                     <div className="p-2.5 bg-paper rounded-xl border border-border/70 text-center">
                       <span className="text-[10px] font-bold text-muted uppercase block">
-                        औसत बिल राशि
+                        {lang === "hi" ? "औसत बिल राशि" : "Avg. Bill Value"}
                       </span>
                       <span className="text-lg font-serif font-bold text-indigo-950 font-mono">
                         {formatCurrency(
-                          activeDataEntries.length > 0
-                            ? Math.round(currentTotal / activeDataEntries.length)
+                          activeEntryCount > 0
+                            ? Math.round(currentTotal / activeEntryCount)
                             : 0
                         )}
                       </span>
@@ -2044,7 +2406,9 @@ export function ReportsView({
                 </div>
 
                 <div className="text-[10px] text-muted text-center border-t border-border/60 pt-1.5 flex-shrink-0">
-                  {fromDate} से {toDate} का रिकॉर्ड
+                  {lang === "hi"
+                    ? `${fromDate} से ${toDate} का रिकॉर्ड`
+                    : `Records from ${fromDate} to ${toDate}`}
                 </div>
               </div>
 
@@ -2056,9 +2420,10 @@ export function ReportsView({
                 {/* Search Bar on Top */}
                 <div className="p-2 border-b border-border/80 flex items-center justify-between gap-2 flex-shrink-0 bg-paper/40">
                   <span className="text-xs font-bold text-ink truncate">
-                    {tabs.find((t) => t.id === activeTab)?.title} प्रविष्टियां ({filteredEntries.length})
+                    {tabs.find((t) => t.id === activeTab)?.title}{" "}
+                    {lang === "hi" ? "प्रविष्टियां" : "Entries"} ({filteredEntries.length})
                   </span>
-                  <div className="relative">
+                  <div className="no-print relative">
                     <input
                       type="text"
                       placeholder={lang === "hi" ? "तालिका में खोजें..." : "Search..."}
@@ -2075,47 +2440,100 @@ export function ReportsView({
 
                 {/* Table Body */}
                 <div className="flex-1 min-h-0 overflow-y-auto" data-scroll="true">
-                  <table className="w-full text-xs text-left border-collapse">
+                  <table className="report-table w-full text-xs text-left border-collapse">
                     <thead className="bg-paper sticky top-0 border-b border-border text-muted font-bold z-10">
-                      <tr>
-                        <th className="py-2 px-2.5">तारीख / नं</th>
-                        <th className="py-2 px-2">पार्टी / सामान</th>
-                        <th className="py-2 px-2 text-right">कर योग्य</th>
-                        {withGst && <th className="py-2 px-2 text-right">टैक्स</th>}
-                        <th className="py-2 px-2.5 text-right">कुल रकम</th>
-                        <th className="py-2 px-2 text-center">माध्यम / प्रिंट</th>
-                      </tr>
+                      {activeTab === "profit_report" ? (
+                        <tr>
+                          <th className="py-2 px-2.5">{lang === "hi" ? "सामान" : "Item"}</th>
+                          <th className="py-2 px-2 text-right">{lang === "hi" ? "बिक्री मात्रा" : "Qty Sold"}</th>
+                          <th className="py-2 px-2 text-right">{lang === "hi" ? "राजस्व (₹)" : "Revenue"}</th>
+                          <th className="py-2 px-2 text-right">{lang === "hi" ? "लागत (₹)" : "Cost"}</th>
+                          <th className="py-2 px-2 text-right">{lang === "hi" ? "लाभ (₹)" : "Profit"}</th>
+                          <th className="py-2 px-2.5 text-right">{lang === "hi" ? "मार्जिन %" : "Margin %"}</th>
+                        </tr>
+                      ) : (
+                        <tr>
+                          <th className="py-2 px-2.5">{lang === "hi" ? "तारीख / नं" : "Date / No"}</th>
+                          <th className="py-2 px-2">{lang === "hi" ? "पार्टी / सामान" : "Party / Item"}</th>
+                          <th className="py-2 px-2 text-right">{lang === "hi" ? "कर योग्य" : "Taxable"}</th>
+                          {withGst && <th className="py-2 px-2 text-right">{lang === "hi" ? "टैक्स" : "Tax"}</th>}
+                          <th className="py-2 px-2.5 text-right">{lang === "hi" ? "कुल रकम" : "Total"}</th>
+                          <th className="py-2 px-2 text-center">{lang === "hi" ? "माध्यम / प्रिंट" : "Mode / Print"}</th>
+                        </tr>
+                      )}
                     </thead>
                     <tbody className="divide-y divide-border/60">
                       {paginatedEntries.length > 0 ? (
                         paginatedEntries.map((row, idx) => {
-                          const rowDate = row.date ? formatDate(row.date) : row.hsn || "-";
-                          const rowName = row.party_name || row.item_name || row.rate_label || "-";
+                          if (activeTab === "profit_report") {
+                            const isLoss = (row.profit_without_gst || 0) < 0;
+                            return (
+                              <tr key={idx} className="hover:bg-paper/40 transition-colors">
+                                <td className="py-1.5 px-2.5 font-bold text-ink truncate max-w-[160px]">
+                                  {row.item_name}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono text-muted whitespace-nowrap">
+                                  {formatQty(row.qty_sold || 0)} {row.base_unit}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono text-ink">
+                                  {formatCurrency(row.taxable_sale || 0)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono text-muted">
+                                  {formatCurrency(row.cost_amount || 0)}
+                                </td>
+                                <td className={`py-1.5 px-2 text-right font-mono font-bold ${isLoss ? "text-rose-700" : "text-emerald-700"}`}>
+                                  {formatCurrency(row.profit_without_gst || 0)}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-right font-mono font-bold text-ink">
+                                  {(row.margin_percent || 0).toFixed(2)}%
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          const rawHsn = row.hsn === "NO_HSN"
+                            ? lang === "hi" ? "अन्य / बिना HSN" : "Other / No HSN"
+                            : row.hsn;
+                          const rowDate = row.date ? formatDate(row.date) : rawHsn || "-";
+                          const rowName = row.party_name || row.item_name || row.item_names || row.rate_label || "-";
                           const rowTaxable =
                             row.taxable ?? row.taxable_value ?? row.taxable_sale ?? 0;
                           const rowTax =
                             (row.cgst || 0) + (row.sgst || 0) + (row.igst || 0) ||
                             row.total_tax ||
                             0;
-                          const rowTotal =
-                            row.total_amount ??
-                            row.total_value ??
-                            row.gross_sale ??
-                            rowTaxable + rowTax;
+                          const isRegNoGst =
+                            !withGst && (activeTab === "sales_reg" || activeTab === "purchase_reg");
+                          const rowTotal = isRegNoGst
+                            ? rowTaxable
+                            : row.total ??
+                              row.total_amount ??
+                              row.total_value ??
+                              row.gross_sale ??
+                              rowTaxable + rowTax;
 
                           const isCancelled = row.status === "cancelled";
+                          const isReturn = row.status === "credit_note" || row.status === "debit_note";
                           return (
                             <tr
                               key={idx}
                               className={`transition-colors ${
-                                isCancelled ? "bg-rose-50/40 opacity-70" : "hover:bg-paper/40"
+                                isCancelled
+                                  ? "bg-rose-50/40 opacity-70"
+                                  : isReturn
+                                  ? "bg-purple-50/40 hover:bg-purple-50/70"
+                                  : "hover:bg-paper/40"
                               }`}
                             >
                               <td className="py-1.5 px-2.5 font-mono text-muted whitespace-nowrap">
                                 <div className="flex items-center gap-1.5">
                                   <span
                                     className={`font-bold block ${
-                                      isCancelled ? "line-through text-slate-500" : "text-ink"
+                                      isCancelled
+                                        ? "line-through text-slate-500"
+                                        : isReturn
+                                        ? "text-purple-900"
+                                        : "text-ink"
                                     }`}
                                   >
                                     {row.invoice_no || rowDate}
@@ -2126,6 +2544,14 @@ export function ReportsView({
                                       className="px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300 uppercase tracking-wider"
                                     >
                                       {lang === "hi" ? "रद्द" : "CANCELLED"}
+                                    </span>
+                                  )}
+                                  {isReturn && (
+                                    <span
+                                      data-testid={`badge-return-${row.invoice_no}`}
+                                      className="px-1.5 py-0.5 rounded text-[9px] font-black bg-purple-100 text-purple-800 border border-purple-300 uppercase tracking-wider"
+                                    >
+                                      {lang === "hi" ? "वापसी" : "RETURN"}
                                     </span>
                                   )}
                                 </div>
@@ -2167,16 +2593,32 @@ export function ReportsView({
                                     className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                       isCancelled
                                         ? "bg-slate-100 text-slate-500 border border-slate-300"
+                                        : isReturn
+                                        ? "bg-purple-100 text-purple-800 border border-purple-300"
                                         : row.payment_mode === "credit"
                                         ? "bg-amber-100 text-amber-800 border border-amber-300"
                                         : "bg-emerald-100 text-emerald-800 border border-emerald-300"
                                     }`}
                                   >
-                                    {row.payment_mode === "credit" ? "उधार" : "नकद"}
+                                    {row.payment_mode === "credit_note"
+                                      ? lang === "hi"
+                                        ? "क्रेडिट नोट"
+                                        : "Credit Note"
+                                      : row.payment_mode === "debit_note"
+                                      ? lang === "hi"
+                                        ? "डेबिट नोट"
+                                        : "Debit Note"
+                                      : row.payment_mode === "credit"
+                                      ? lang === "hi"
+                                        ? "उधार"
+                                        : "Credit"
+                                      : lang === "hi"
+                                      ? "नकद"
+                                      : "Cash"}
                                   </span>
                                   {row.invoice_no && (
-                                    <div className="inline-flex items-center gap-1">
-                                      {(activeTab === "sales_reg" || activeTab === "purchase_reg") && !isCancelled && !isStaff && (
+                                    <div className="no-print inline-flex items-center gap-1">
+                                      {(activeTab === "sales_reg" || activeTab === "purchase_reg") && !isCancelled && !isReturn && !isStaff && (
                                         <>
                                           {onAlterInvoice && (
                                             <button
@@ -2191,7 +2633,7 @@ export function ReportsView({
                                               title={lang === "hi" ? "बिल में संशोधन करें (Alter Invoice)" : "Alter Invoice"}
                                               className="px-1.5 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded text-[10px] font-bold border border-amber-300 shadow-2xs transition-transform active:scale-95"
                                             >
-                                              ✏️ ऑल्टर
+                                              ✏️ {lang === "hi" ? "ऑल्टर" : "Alter"}
                                             </button>
                                           )}
                                           <button
@@ -2208,7 +2650,7 @@ export function ReportsView({
                                             title={lang === "hi" ? "बिल रद्द करें (Cancel Invoice)" : "Cancel Invoice"}
                                             className="px-1.5 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-800 rounded text-[10px] font-bold border border-rose-300 shadow-2xs transition-transform active:scale-95"
                                           >
-                                            🚫 रद्द
+                                            🚫 {lang === "hi" ? "रद्द" : "Cancel"}
                                           </button>
                                           <button
                                             type="button"
@@ -2221,12 +2663,16 @@ export function ReportsView({
                                             }}
                                             title={
                                               activeTab === "sales_reg"
-                                                ? "बिल नंबर बदलें (Change invoice no)"
-                                                : "सप्लायर बिल नंबर संपादित करें (Edit supplier invoice no)"
+                                                ? lang === "hi"
+                                                  ? "बिल नंबर बदलें"
+                                                  : "Change invoice no"
+                                                : lang === "hi"
+                                                ? "सप्लायर बिल नंबर संपादित करें"
+                                                : "Edit supplier invoice no"
                                             }
                                             className="px-1.5 py-0.5 bg-forest/10 hover:bg-forest/20 text-forest rounded text-[10px] font-bold border border-forest/30 shadow-2xs transition-transform active:scale-95"
                                           >
-                                            ✏️ नं
+                                            ✏️ {lang === "hi" ? "नं" : "No"}
                                           </button>
                                         </>
                                       )}
@@ -2240,7 +2686,7 @@ export function ReportsView({
                                             });
                                             setIsAuditModalOpen(true);
                                           }}
-                                          title="ऑडिट इतिहास (Alteration History)"
+                                          title={lang === "hi" ? "ऑडिट इतिहास (Alteration History)" : "Alteration History"}
                                           className="px-1.5 py-0.5 bg-paper hover:bg-border text-muted rounded text-[10px] font-bold border border-border shadow-2xs transition-transform active:scale-95"
                                         >
                                           🕒
@@ -2251,7 +2697,7 @@ export function ReportsView({
                                           <button
                                             type="button"
                                             onClick={() => onPrintInvoice(row.invoice_no, "with_tax")}
-                                            title="टैक्स सहित प्रिंट (GST Invoice)"
+                                            title={lang === "hi" ? "टैक्स सहित प्रिंट (GST Invoice)" : "Print GST Invoice"}
                                             className="px-1.5 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-[10px] font-bold shadow-2xs transition-transform active:scale-95"
                                           >
                                             🧾 GST
@@ -2259,10 +2705,10 @@ export function ReportsView({
                                           <button
                                             type="button"
                                             onClick={() => onPrintInvoice(row.invoice_no, "without_tax")}
-                                            title="बिना टैक्स प्रिंट (सरल बिल)"
+                                            title={lang === "hi" ? "बिना टैक्स प्रिंट (सरल बिल)" : "Print Simple Bill"}
                                             className="px-1.5 py-0.5 bg-amber-700 hover:bg-amber-800 text-white rounded text-[10px] font-bold shadow-2xs transition-transform active:scale-95"
                                           >
-                                            📄 सरल
+                                            📄 {lang === "hi" ? "सरल" : "Simple"}
                                           </button>
                                         </>
                                       )}
@@ -2276,7 +2722,13 @@ export function ReportsView({
                       ) : (
                         <tr>
                           <td colSpan={6} className="py-8 text-center text-muted">
-                            {loading ? "डेटा लोड हो रहा है..." : "कोई रिकॉर्ड नहीं मिला"}
+                            {loading
+                              ? lang === "hi"
+                                ? "डेटा लोड हो रहा है..."
+                                : "Loading..."
+                              : lang === "hi"
+                              ? "कोई रिकॉर्ड नहीं मिला"
+                              : "No records found"}
                           </td>
                         </tr>
                       )}
@@ -2285,16 +2737,18 @@ export function ReportsView({
                 </div>
 
                 {/* Pagination at bottom */}
-                <Pagination
-                  currentPage={page}
-                  totalItems={totalEntries}
-                  pageSize={pageSize}
-                  onPageChange={setPage}
-                  onPageSizeChange={setPageSize}
-                  pageSizeOptions={[6, 10, 20]}
-                  lang={lang}
-                  compact
-                />
+                <div className="no-print">
+                  <Pagination
+                    currentPage={page}
+                    totalItems={totalEntries}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                    pageSizeOptions={[6, 10, 20]}
+                    lang={lang}
+                    compact
+                  />
+                </div>
               </div>
             </div>
           </>

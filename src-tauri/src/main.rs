@@ -234,7 +234,10 @@ fn main() {
             commands::get_returnable_invoices_cmd,
             commands::get_invoice_for_return_cmd,
             commands::get_license_status_cmd,
-            commands::activate_license_cmd
+            commands::activate_license_cmd,
+            commands::delete_or_archive_item_cmd,
+            commands::delete_or_archive_party_cmd,
+            commands::delete_godown_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

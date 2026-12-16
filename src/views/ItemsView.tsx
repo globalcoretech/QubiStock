@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Item, Feedback, GstStatus, SessionUser } from "../types";
+import { Item, Feedback, GstStatus, SessionUser, MasterDeleteResult } from "../types";
 import { Translations, Language } from "../i18n";
 import { FeedbackBanner, EmptyTableMessage } from "../components/FeedbackBanner";
-import { Plus, Search, X, getItemCategoryIcon, Edit, History } from "../components/icons";
+import { Plus, Search, X, getItemCategoryIcon, Edit, History, Trash2 } from "../components/icons";
 import { Pagination } from "../components/Pagination";
 import { EditItemModal } from "../components/EditItemModal";
 import { AlterationHistoryModal } from "../components/AlterationHistoryModal";
@@ -38,6 +38,7 @@ export function ItemsView({
   const [factor, setFactor] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [pendingArchiveItem, setPendingArchiveItem] = useState<Item | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(initialOpenForm);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
@@ -128,7 +129,26 @@ export function ItemsView({
       if (onRefresh) onRefresh();
     } catch (e: any) {
       console.error("add_item_cmd error:", e);
-      setFeedback({ message: String(e), isError: true });
+    }
+  };
+
+  const handleDeleteOrArchiveItem = async (it: Item, archiveIfUsed = false) => {
+    setPendingArchiveItem(null);
+    try {
+      const res = await invoke<MasterDeleteResult>("delete_or_archive_item_cmd", {
+        id: it.id,
+        archiveIfUsed,
+      });
+      setFeedback({ message: res.message, isError: false });
+      await loadItems();
+      if (onRefresh) onRefresh();
+    } catch (e: any) {
+      const msg = typeof e === "string" ? e : e?.message || String(e);
+      if (!archiveIfUsed && msg.toLowerCase().includes("transaction")) {
+        setPendingArchiveItem(it);
+      } else {
+        setFeedback({ message: msg, isError: true });
+      }
     }
   };
 
@@ -471,6 +491,15 @@ export function ItemsView({
                             <History size={13} strokeWidth={1.75} />
                             <span>{lang === "hi" ? "इतिहास" : "History"}</span>
                           </button>
+                          <button
+                            type="button"
+                            data-testid={`delete-item-btn-${it.id}`}
+                            onClick={() => handleDeleteOrArchiveItem(it, false)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-slate-600 hover:text-rose-700 hover:bg-rose-50 rounded border border-slate-200 hover:border-rose-200 transition-colors text-[11px] font-medium cursor-pointer"
+                            title={lang === "hi" ? "हटाएं / निष्क्रिय करें" : "Delete / Archive"}
+                          >
+                            <Trash2 size={13} strokeWidth={1.75} />
+                          </button>
                         </div>
                       </td>
                     )}
@@ -480,6 +509,36 @@ export function ItemsView({
             </tbody>
           </table>
         </div>
+
+        {pendingArchiveItem && (
+          <div
+            data-testid="archive-item-confirm-banner"
+            className="p-2.5 px-3 bg-amber-50 border-t border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+          >
+            <span className="font-semibold">
+              {lang === "hi"
+                ? `'${pendingArchiveItem.name}' के पुराने बिल मौजूद हैं, इसलिए इसे हटाया नहीं जा सकता। क्या आप इसे निष्क्रिय (Archive) करना चाहते हैं?`
+                : `'${pendingArchiveItem.name}' has existing transactions and cannot be deleted. Archive (deactivate) it instead?`}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingArchiveItem(null)}
+                className="px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 font-bold cursor-pointer"
+              >
+                {lang === "hi" ? "रद्द करें" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-archive-item-btn"
+                onClick={() => handleDeleteOrArchiveItem(pendingArchiveItem, true)}
+                className="px-3 py-1 rounded bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+              >
+                {lang === "hi" ? "निष्क्रिय करें (Archive)" : "Deactivate / Archive"}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Pagination at bottom */}
         <Pagination

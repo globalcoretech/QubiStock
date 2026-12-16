@@ -380,50 +380,28 @@ describe("Home Redesign & Sidebar Verification (सरल व सीधा ह�
     // Bada heading
     expect(html).toContain("आज क्या करना है?");
 
-    // 6 Big colored tiles
+    // Slim Quick-Actions Dock & KPI Cards
     expect(html).toContain('data-testid="dashboard-new-bill-btn"');
     expect(html).toContain("बिल बनाओ");
-    expect(html).toContain("सामान बेचना");
 
     expect(html).toContain('data-testid="dashboard-stock-in-btn"');
     expect(html).toContain("माल आया");
-    expect(html).toContain("सामान खरीदना");
 
     expect(html).toContain('data-testid="tile-payment-receipt"');
-    expect(html).toContain("पैसा मिला");
-    expect(html).toContain("ग्राहक से पैसा आया");
+    expect(html).toContain("पैसा मिला / दिया");
 
-    expect(html).toContain('data-testid="tile-payment-send"');
-    expect(html).toContain("पैसा दिया");
-    expect(html).toContain("सप्लायर को पैसा दिया");
-
-    expect(html).toContain('data-testid="tile-stock"');
-    expect(html).toContain("स्टॉक देखो");
-    expect(html).toContain("गोदाम में कितना माल है");
-
-    expect(html).toContain('data-testid="tile-lenden"');
-    expect(html).toContain("किससे कितना लेना है");
-    expect(html).toContain("उधारी व बाकी हिसाब");
-
-    // Quick action strip: Returns (F4/F5), Write-Off (F6), Masters, Reports & Backup
     expect(html).toContain('data-testid="btn-sales-return"');
     expect(html).toContain("बिक्री वापसी");
     expect(html).toContain('data-testid="btn-purchase-return"');
     expect(html).toContain("खरीद वापसी");
     expect(html).toContain('data-testid="btn-expiry-writeoff"');
-    expect(html).toContain("एक्सपायरी राइट-ऑफ");
+    expect(html).toContain("राइट-ऑफ");
 
     expect(html).toContain('data-testid="btn-add-item"');
     expect(html).toContain("नया सामान");
 
     expect(html).toContain('data-testid="btn-add-party"');
     expect(html).toContain("+ नई पार्टी");
-
-    expect(html).toContain('data-testid="btn-view-reports"');
-    expect(html).toContain("रिपोर्ट");
-
-    expect(html).toContain('data-testid="btn-take-backup"');
-    expect(html).toContain("बैकअप");
 
     // Zero accounting jargon in Hindi mode
     expect(html).not.toContain("Receivable");
@@ -524,7 +502,7 @@ describe("Home Redesign & Sidebar Verification (सरल व सीधा ह�
     // Sidebar width is 68px when collapsed
     expect(collapsedHtml).toContain("w-[68px]");
     expect(collapsedHtml).toContain('data-testid="sidebar-expand-btn"');
-    expect(collapsedHtml).toContain("साइडबार खोलें (Ctrl+B)");
+    expect(collapsedHtml).toContain("साइडबार खोलें (Alt+B)");
     // Navigation items still have their testids
     expect(collapsedHtml).toContain('data-testid="nav-Dashboard"');
     expect(collapsedHtml).toContain('data-testid="nav-Sale"');

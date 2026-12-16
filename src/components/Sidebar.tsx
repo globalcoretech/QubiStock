@@ -89,12 +89,16 @@ export function Sidebar({
     }
   };
 
-  // Keyboard shortcut: Ctrl+B or Cmd+B to toggle sidebar
+  // Keyboard shortcut: Alt+B or Ctrl+B / Cmd+B to toggle sidebar (ignored inside inputs or blocking modals)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key === "b" || e.key === "B")) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+      const isAltB = e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "b" || e.key === "B");
+      const isCtrlB = (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "b" || e.key === "B");
+      if (isAltB || isCtrlB) {
+        if (document.querySelector(".fixed.inset-0")) return;
+        const el = e.target as HTMLElement | null;
+        const tag = el?.tagName;
+        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !el?.isContentEditable) {
           e.preventDefault();
           toggleCollapse();
         }
@@ -106,8 +110,33 @@ export function Sidebar({
 
   const [isFlyoutOpen, setIsFlyoutOpen] = useState(false);
   const [flyoutPos, setFlyoutPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [hoveredTooltip, setHoveredTooltip] = useState<{
+    label: string;
+    shortcut?: string;
+    top: number;
+    left: number;
+  } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const flyoutMenuRef = useRef<HTMLDivElement>(null);
+
+  const showCollapsedTooltip = (el: HTMLElement | null, label: string, shortcut?: string) => {
+    if (!isCollapsed || !el) return;
+    const rect = el.getBoundingClientRect();
+    setHoveredTooltip({
+      label,
+      shortcut,
+      top: rect.top + rect.height / 2,
+      left: rect.right + 10,
+    });
+  };
+
+  const hideCollapsedTooltip = () => {
+    setHoveredTooltip(null);
+  };
+
+  useEffect(() => {
+    if (!isCollapsed) setHoveredTooltip(null);
+  }, [isCollapsed]);
 
   // 7 Big Primary Items with specific system colors
   const primaryNavItems: NavItemDef[] = [
@@ -274,11 +303,30 @@ export function Sidebar({
             <button
               type="button"
               data-testid="sidebar-expand-btn"
-              onClick={toggleCollapse}
-              className="p-1.5 rounded-lg text-surface/70 hover:text-white hover:bg-forest-2/60 transition cursor-pointer flex items-center justify-center"
-              title={lang === "hi" ? "साइडबार खोलें (Ctrl+B)" : "Expand Sidebar (Ctrl+B)"}
+              onClick={() => {
+                hideCollapsedTooltip();
+                toggleCollapse();
+              }}
+              onMouseEnter={(e) =>
+                showCollapsedTooltip(
+                  e.currentTarget,
+                  lang === "hi" ? "साइडबार खोलें" : "Expand Sidebar",
+                  "Alt+B"
+                )
+              }
+              onMouseLeave={hideCollapsedTooltip}
+              onFocus={(e) =>
+                showCollapsedTooltip(
+                  e.currentTarget,
+                  lang === "hi" ? "साइडबार खोलें" : "Expand Sidebar",
+                  "Alt+B"
+                )
+              }
+              onBlur={hideCollapsedTooltip}
+              aria-label={lang === "hi" ? "साइडबार खोलें (Alt+B)" : "Expand Sidebar (Alt+B)"}
+              className="group p-1.5 rounded-lg text-surface/70 hover:text-white hover:bg-forest-2/60 transition cursor-pointer flex items-center justify-center"
             >
-              <PanelLeftOpen size={18} />
+              <PanelLeftOpen size={18} className="sidebar-icon-hover" />
             </button>
             <button
               type="button"
@@ -289,7 +337,7 @@ export function Sidebar({
               <img
                 src={qubiIcon}
                 alt="QubiStock"
-                className="w-8 h-8 rounded-lg bg-white/95 p-0.5 object-contain flex-shrink-0 shadow-xs"
+                className="w-8 h-8 bg-transparent rounded-xl overflow-hidden object-contain flex-shrink-0"
               />
             </button>
           </>
@@ -357,11 +405,9 @@ export function Sidebar({
           const title = lang === "hi" ? item.titleHi : item.titleEn;
           const shortcutHint =
             item.id === "Sale"
-              ? "F8"
+              ? "F8 / Alt+3"
               : item.id === "Purchase"
-              ? "F9"
-              : item.id === "Payment"
-              ? "Alt+5"
+              ? "F9 / Alt+4"
               : `Alt+${navIdx + 1}`;
           const isBillBlocked =
             item.id === "Sale" &&
@@ -375,11 +421,19 @@ export function Sidebar({
               disabled={isBillBlocked}
               onClick={() => {
                 if (isBillBlocked) return;
+                hideCollapsedTooltip();
                 setIsFlyoutOpen(false);
                 onNavigate(item.id);
               }}
+              onMouseEnter={(e) => showCollapsedTooltip(e.currentTarget, title, shortcutHint)}
+              onMouseLeave={hideCollapsedTooltip}
+              onFocus={(e) => showCollapsedTooltip(e.currentTarget, title, shortcutHint)}
+              onBlur={hideCollapsedTooltip}
+              aria-label={title}
               title={
-                isBillBlocked
+                isCollapsed
+                  ? undefined
+                  : isBillBlocked
                   ? (lang === "hi" ? `${title} (पहले दुकान की जानकारी भरें)` : `${title} (Fill shop details first)`)
                   : title
               }
@@ -398,7 +452,7 @@ export function Sidebar({
               {/* Colorful Icon Tile */}
               <div
                 className={`w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 transition-transform ${
-                  isBillBlocked ? "opacity-50" : "group-hover:scale-105"
+                  isBillBlocked ? "opacity-50" : "sidebar-icon-hover"
                 } ${
                   isActive ? "bg-white/20 text-white shadow-xs" : item.tileBg
                 }`}
@@ -434,6 +488,7 @@ export function Sidebar({
             type="button"
             data-testid="nav-More"
             onClick={() => {
+              hideCollapsedTooltip();
               if (!isFlyoutOpen && buttonRef.current) {
                 const rect = buttonRef.current.getBoundingClientRect();
                 const flyoutH = 340;
@@ -446,7 +501,24 @@ export function Sidebar({
                 setIsFlyoutOpen(false);
               }
             }}
-            title={lang === "hi" ? "अन्य सेवाएं / सेटिंग्स (More)" : "More Modules & Settings"}
+            onMouseEnter={(e) =>
+              showCollapsedTooltip(
+                e.currentTarget,
+                lang === "hi" ? "मास्टर्स व सेटिंग्स" : "Masters & Setup",
+                "Alt+9"
+              )
+            }
+            onMouseLeave={hideCollapsedTooltip}
+            onFocus={(e) =>
+              showCollapsedTooltip(
+                e.currentTarget,
+                lang === "hi" ? "मास्टर्स व सेटिंग्स" : "Masters & Setup",
+                "Alt+9"
+              )
+            }
+            onBlur={hideCollapsedTooltip}
+            aria-label={lang === "hi" ? "मास्टर्स व सेटिंग्स" : "Masters & Setup"}
+            title={isCollapsed ? undefined : (lang === "hi" ? "अन्य सेवाएं / सेटिंग्स (More)" : "More Modules & Settings")}
             className={`w-full group rounded-lg transition-all flex items-center min-h-[38px] ${
               isCollapsed ? "justify-center p-1.5" : "gap-2.5 px-2.5 py-1 justify-start text-left"
             } cursor-pointer ${
@@ -456,7 +528,7 @@ export function Sidebar({
             }`}
           >
             <div
-              className={`w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 transition-transform group-hover:scale-105 ${
+              className={`w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 sidebar-icon-hover ${
                 isFlyoutActive || isFlyoutOpen
                   ? "bg-marigold/20 text-marigold"
                   : "bg-surface/10 text-surface/80 group-hover:bg-surface/20"
@@ -466,13 +538,13 @@ export function Sidebar({
             </div>
 
             {!isCollapsed && (
-              <div className="flex items-center justify-between flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 flex-1 min-w-0">
                 <span className="font-medium text-[14px] truncate">
                   {lang === "hi" ? "मास्टर्स व सेटिंग्स" : "Masters & Setup"}
                 </span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-forest-dark/80 text-surface/60">
-                  {flyoutItems.length}
-                </span>
+                <kbd className="px-1.5 py-0.5 rounded bg-black/20 text-[9px] font-mono font-bold text-white/70 flex-shrink-0">
+                  Alt+9
+                </kbd>
               </div>
             )}
           </button>
@@ -580,7 +652,6 @@ export function Sidebar({
                 )}
 
                 <div className="py-0.5">
-
                   {/* Flyout Exit Button */}
                   <div className="pt-1.5 mt-1.5 border-t border-forest-2/20">
                     <button
@@ -613,19 +684,50 @@ export function Sidebar({
                 <button
                   type="button"
                   data-testid="sidebar-lock-btn"
-                  onClick={onLockClick}
-                  className="w-10 h-10 rounded-lg bg-forest-dark/90 hover:bg-forest-2 text-surface hover:text-white transition flex items-center justify-center border border-forest-2/70 cursor-pointer"
-                  title={`${currentUser.name} (${currentUser.role === "owner" ? (lang === "hi" ? "व्यवस्थापक" : "Owner") : (lang === "hi" ? "कर्मचारी" : "Staff")}) - ${lang === "hi" ? "स्क्रीन लॉक करें" : "Lock Screen"}`}
+                  onClick={() => {
+                    hideCollapsedTooltip();
+                    onLockClick();
+                  }}
+                  onMouseEnter={(e) =>
+                    showCollapsedTooltip(
+                      e.currentTarget,
+                      `${currentUser.name} • ${lang === "hi" ? "स्क्रीन लॉक करें" : "Lock Screen"}`
+                    )
+                  }
+                  onMouseLeave={hideCollapsedTooltip}
+                  onFocus={(e) =>
+                    showCollapsedTooltip(
+                      e.currentTarget,
+                      `${currentUser.name} • ${lang === "hi" ? "स्क्रीन लॉक करें" : "Lock Screen"}`
+                    )
+                  }
+                  onBlur={hideCollapsedTooltip}
+                  aria-label={lang === "hi" ? "स्क्रीन लॉक करें" : "Lock Screen"}
+                  className="group w-10 h-10 rounded-lg bg-forest-dark/90 hover:bg-forest-2 text-surface hover:text-white transition flex items-center justify-center border border-forest-2/70 cursor-pointer"
                 >
-                  <Lock size={15} className="text-emerald-300" />
+                  <Lock size={15} className="text-emerald-300 sidebar-icon-hover" />
                 </button>
               ) : (
                 <div
                   data-testid="sidebar-user-badge"
-                  className="w-10 h-10 rounded-lg bg-forest-dark/90 text-surface flex items-center justify-center border border-forest-2/70"
-                  title={`${currentUser.name} (${currentUser.role === "owner" ? (lang === "hi" ? "व्यवस्थापक" : "Owner") : (lang === "hi" ? "कर्मचारी" : "Staff")})`}
+                  tabIndex={0}
+                  onMouseEnter={(e) =>
+                    showCollapsedTooltip(
+                      e.currentTarget,
+                      `${currentUser.name} (${currentUser.role === "owner" ? (lang === "hi" ? "व्यवस्थापक" : "Owner") : (lang === "hi" ? "कर्मचारी" : "Staff")})`
+                    )
+                  }
+                  onMouseLeave={hideCollapsedTooltip}
+                  onFocus={(e) =>
+                    showCollapsedTooltip(
+                      e.currentTarget,
+                      `${currentUser.name} (${currentUser.role === "owner" ? (lang === "hi" ? "व्यवस्थापक" : "Owner") : (lang === "hi" ? "कर्मचारी" : "Staff")})`
+                    )
+                  }
+                  onBlur={hideCollapsedTooltip}
+                  className="group w-10 h-10 rounded-lg bg-forest-dark/90 text-surface flex items-center justify-center border border-forest-2/70"
                 >
-                  <User size={15} className="text-emerald-400" />
+                  <User size={15} className="text-emerald-400 sidebar-icon-hover" />
                 </div>
               )}
             </div>
@@ -671,13 +773,31 @@ export function Sidebar({
         <button
           type="button"
           data-testid="sidebar-exit-btn"
-          onClick={() => onExitClick?.()}
-          className={`flex items-center justify-center gap-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/40 text-rose-300 hover:text-white transition-all text-xs font-semibold cursor-pointer shadow-2xs ${
+          onClick={() => {
+            hideCollapsedTooltip();
+            onExitClick?.();
+          }}
+          onMouseEnter={(e) =>
+            showCollapsedTooltip(
+              e.currentTarget,
+              lang === "hi" ? "बाहर निकलें (Exit)" : "Exit Application"
+            )
+          }
+          onMouseLeave={hideCollapsedTooltip}
+          onFocus={(e) =>
+            showCollapsedTooltip(
+              e.currentTarget,
+              lang === "hi" ? "बाहर निकलें (Exit)" : "Exit Application"
+            )
+          }
+          onBlur={hideCollapsedTooltip}
+          aria-label={lang === "hi" ? "ऐप से बाहर निकलें (Exit)" : "Exit Application"}
+          className={`group flex items-center justify-center gap-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/40 text-rose-300 hover:text-white transition-all text-xs font-semibold cursor-pointer shadow-2xs ${
             isCollapsed ? "w-10 h-9 mx-auto" : "w-full py-1.5 px-2"
           }`}
-          title={lang === "hi" ? "ऐप से बाहर निकलें (Exit)" : "Exit Application"}
+          title={isCollapsed ? undefined : (lang === "hi" ? "ऐप से बाहर निकलें (Exit)" : "Exit Application")}
         >
-          <LogOut size={14} className="text-rose-400" />
+          <LogOut size={14} className="text-rose-400 sidebar-icon-hover" />
           {!isCollapsed && <span>{lang === "hi" ? "बाहर निकलें (Exit)" : "Exit / बाहर निकलें"}</span>}
         </button>
 
@@ -688,10 +808,14 @@ export function Sidebar({
               type="button"
               data-testid="lang-hi"
               onClick={() => onSelectLanguage("hi")}
+              onMouseEnter={(e) => showCollapsedTooltip(e.currentTarget, "हिंदी (Hindi)")}
+              onMouseLeave={hideCollapsedTooltip}
+              onFocus={(e) => showCollapsedTooltip(e.currentTarget, "हिंदी (Hindi)")}
+              onBlur={hideCollapsedTooltip}
+              aria-label="हिंदी (Hindi)"
               className={`w-full text-center py-1 leading-none rounded-lg font-bold transition-all cursor-pointer ${
                 lang === "hi" ? "bg-marigold text-ink shadow-xs" : "text-surface/65 hover:text-surface"
               }`}
-              title="हिंदी"
             >
               हिं
             </button>
@@ -699,10 +823,14 @@ export function Sidebar({
               type="button"
               data-testid="lang-en"
               onClick={() => onSelectLanguage("en")}
+              onMouseEnter={(e) => showCollapsedTooltip(e.currentTarget, "English")}
+              onMouseLeave={hideCollapsedTooltip}
+              onFocus={(e) => showCollapsedTooltip(e.currentTarget, "English")}
+              onBlur={hideCollapsedTooltip}
+              aria-label="English"
               className={`w-full text-center py-1 leading-none rounded-lg font-bold transition-all cursor-pointer ${
                 lang === "en" ? "bg-marigold text-ink shadow-xs" : "text-surface/65 hover:text-surface"
               }`}
-              title="English"
             >
               EN
             </button>
@@ -749,6 +877,32 @@ export function Sidebar({
           </div>
         )}
       </div>
+
+      {/* Instant Custom Floating Tooltip for Collapsed Sidebar */}
+      {isCollapsed &&
+        hoveredTooltip &&
+        createPortal(
+          <div
+            role="tooltip"
+            data-testid="sidebar-floating-tooltip"
+            style={{
+              position: "fixed",
+              top: `${hoveredTooltip.top}px`,
+              left: `${hoveredTooltip.left}px`,
+              transform: "translateY(-50%)",
+              zIndex: 9998,
+            }}
+            className="pointer-events-none px-2.5 py-1.5 rounded-lg bg-slate-900 text-white border border-emerald-500/40 shadow-xl flex items-center gap-2 whitespace-nowrap text-xs font-semibold"
+          >
+            <span>{hoveredTooltip.label}</span>
+            {hoveredTooltip.shortcut && (
+              <kbd className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-mono font-bold">
+                {hoveredTooltip.shortcut}
+              </kbd>
+            )}
+          </div>,
+          document.body
+        )}
     </aside>
   );
 }

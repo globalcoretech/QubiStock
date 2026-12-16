@@ -491,7 +491,7 @@ export function TransactionView({
     }
 
     try {
-      const ptRes = await invoke<Party[]>("get_parties_cmd", { partyType: pType });
+      const ptRes = await invoke<Party[]>("get_parties_cmd", { partyType: pType, includeInactive: false });
       const validParties = isSupplierSide
         ? ptRes.filter((p) => p.id !== 1 && !p.name.toLowerCase().includes("walk-in"))
         : ptRes;
@@ -833,7 +833,10 @@ export function TransactionView({
     }
 
     if (isSupplierSide && (!partyId || partyId === "1" || selectedParty?.name?.toLowerCase().includes("walk-in"))) {
-      setFeedback({ message: "पहले सप्लायर चुनो", isError: true });
+      setFeedback({
+        message: lang === "hi" ? "पहले सप्लायर चुनो" : "Please select a supplier first",
+        isError: true,
+      });
       return;
     }
 
@@ -1567,9 +1570,9 @@ export function TransactionView({
               data-testid="open-purchase-import-btn"
               onClick={() => setShowPurchaseImport(true)}
               className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-              title="WhatsApp सप्लायर PDF बिल आयात करें"
+              title={lang === "hi" ? "WhatsApp सप्लायर PDF बिल आयात करें" : "Import supplier PDF bill from WhatsApp"}
             >
-              <span>📥 WhatsApp बिल आयात</span>
+              <span>{lang === "hi" ? "📥 WhatsApp बिल आयात" : "📥 Import WhatsApp Bill"}</span>
             </button>
           )}
 
@@ -3123,7 +3126,7 @@ export function TransactionView({
         onSuccess={async (newItemId: number) => {
           let targetRowIdx = itemModalTargetRow;
           try {
-            const freshItems = await invoke<Item[]>("get_items_cmd");
+            const freshItems = await invoke<Item[]>("get_items_cmd", { includeInactive: false });
             setItems(freshItems);
             if (targetRowIdx !== null && targetRowIdx < lines.length) {
               updateLine(targetRowIdx, "itemId", newItemId.toString(), freshItems);
