@@ -135,6 +135,7 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             credit INTEGER NOT NULL DEFAULT 0, -- paise
             payment_mode TEXT NOT NULL DEFAULT 'cash', -- 'cash', 'upi_bank', 'bank'
             remark TEXT,
+            created_at TEXT,
             FOREIGN KEY(party_id) REFERENCES parties(id)
         );
 
@@ -402,6 +403,7 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
     let _ = conn.execute("ALTER TABLE purchase_lines ADD COLUMN expiry TEXT", []);
     let _ = conn.execute("ALTER TABLE party_ledger ADD COLUMN payment_mode TEXT NOT NULL DEFAULT 'cash'", []);
     let _ = conn.execute("ALTER TABLE party_ledger ADD COLUMN remark TEXT", []);
+    let _ = conn.execute("ALTER TABLE party_ledger ADD COLUMN created_at TEXT", []);
     let _ = conn.execute("ALTER TABLE settings ADD COLUMN is_gst_registered INTEGER NOT NULL DEFAULT 1", []);
     let _ = conn.execute("ALTER TABLE settings ADD COLUMN is_composition INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE settings ADD COLUMN silent_print_beta INTEGER NOT NULL DEFAULT 0", []);

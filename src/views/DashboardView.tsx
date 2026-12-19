@@ -761,14 +761,16 @@ export function DashboardView({
                         </span>
                       </td>
                       <td className="py-1.5 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onNavigate("Purchase")}
-                          className="px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold cursor-pointer"
-                          title="F9"
-                        >
-                          {lang === "hi" ? "खरीदें (F9)" : "Reorder (F9)"}
-                        </button>
+                        {!isStaff && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate("Purchase")}
+                            className="px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold cursor-pointer"
+                            title="F9"
+                          >
+                            {lang === "hi" ? "खरीदें (F9)" : "Reorder (F9)"}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -891,16 +893,18 @@ export function DashboardView({
           <span className="text-[9px] font-mono px-1 rounded bg-white/20">F8</span>
         </button>
 
-        <button
-          type="button"
-          data-testid="dashboard-stock-in-btn"
-          onClick={() => onNavigate("Purchase")}
-          className="flex-1 min-w-[110px] py-1.5 px-2.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-blue-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-        >
-          <DuotoneTruck size={15} />
-          <span className="truncate">{lang === "hi" ? "माल आया" : "Stock In"}</span>
-          <span className="text-[9px] font-mono px-1 rounded bg-white border border-blue-200 text-blue-700">F9</span>
-        </button>
+        {!isStaff && (
+          <button
+            type="button"
+            data-testid="dashboard-stock-in-btn"
+            onClick={() => onNavigate("Purchase")}
+            className="flex-1 min-w-[110px] py-1.5 px-2.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-blue-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+          >
+            <DuotoneTruck size={15} />
+            <span className="truncate">{lang === "hi" ? "माल आया" : "Stock In"}</span>
+            <span className="text-[9px] font-mono px-1 rounded bg-white border border-blue-200 text-blue-700">F9</span>
+          </button>
+        )}
 
         <button
           type="button"

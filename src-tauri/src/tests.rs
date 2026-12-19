@@ -8923,3 +8923,579 @@ fn test_reports_deduct_returns_writeoffs_and_bill_discount() {
     assert_eq!(pi_sold.total_taxable, 140_000);
 }
 
+#[test]
+fn test_bug001_save_invoice_add_item_add_party_permission_enforcement() {
+    use crate::auth::{check_command_permission, SessionUser};
+    let owner = SessionUser {
+        id: 1,
+        name: "owner".to_string(),
+        role: "owner".to_string(),
+    };
+    for cmd in &["save_invoice_cmd", "add_item_cmd", "add_party_cmd"] {
+        assert!(
+            check_command_permission(true, Some(&owner), true, cmd).is_err(),
+            "{} must be blocked while locked",
+            cmd
+        );
+        assert!(
+            check_command_permission(true, None, false, cmd).is_err(),
+            "{} must be blocked when unauthenticated",
+            cmd
+        );
+    }
+    // Verify the Tauri command wrappers actually invoke check_permission_for_command
+    let commands_src = include_str!("commands.rs");
+    for fn_sig in &["pub fn add_item_cmd", "pub fn add_party_cmd", "pub fn save_invoice_cmd"] {
+        let start = commands_src.find(fn_sig).expect(fn_sig);
+        let body = &commands_src[start..(start + 600).min(commands_src.len())];
+        assert!(
+            body.contains("check_permission_for_command"),
+            "{} must call check_permission_for_command",
+            fn_sig
+        );
+    }
+}
+
+#[test]
+fn test_bug002_stock_list_uses_wac_with_alt_units_and_excludes_cancelled() {
+    use crate::commands::{cancel_invoice_inner, get_stock_list_inner};
+    use crate::invoice::{save_invoice, InvoiceLine, InvoicePayload};
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, name, category, hsn, base_unit, gst_rate, is_active)
+         VALUES (20, 'DAP', 'fertilizer', '3105', 'kg', 5000, 1)",
+        [],
+    )
+    .unwrap();
+    // 1 bag = 50 kg (50,000 milli-units)
+    conn.execute(
+        "INSERT INTO item_units (item_id, unit_name, factor_to_base) VALUES (20, 'bag', 50000)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO parties (id, name, type, category, is_active)
+         VALUES (20, 'Supp A', 'supplier', 'regular', 1)",
+        [],
+    )
+    .unwrap();
+
+    // Active purchase: 1 bag (50 kg) for taxable 100,000 paise -> WAC = 2,000 paise/kg
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "PUR/26-27/0201".to_string(),
+            date: "2026-12-10".to_string(),
+            party_id: 20,
+            godown_id: 1,
+            type_: "purchase".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 100_000,
+            shop_state: None,
+            supplier_invoice_no: Some("SUP-201".to_string()),
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 20,
+                qty: 1_000,
+                unit: "bag".to_string(),
+                rate: 100_000,
+                taxable: 100_000,
+                cgst: 0,
+                sgst: 0,
+                igst: 0,
+                batch_no: Some("B1".to_string()),
+                expiry: None,
+            }],
+        },
+    )
+    .unwrap();
+
+    // Cancelled purchase at inflated rate 500,000 paise/bag -> must NOT affect WAC!
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "PUR/26-27/0202".to_string(),
+            date: "2026-12-11".to_string(),
+            party_id: 20,
+            godown_id: 1,
+            type_: "purchase".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 500_000,
+            shop_state: None,
+            supplier_invoice_no: Some("SUP-202".to_string()),
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 20,
+                qty: 1_000,
+                unit: "bag".to_string(),
+                rate: 500_000,
+                taxable: 500_000,
+                cgst: 0,
+                sgst: 0,
+                igst: 0,
+                batch_no: Some("B2".to_string()),
+                expiry: None,
+            }],
+        },
+    )
+    .unwrap();
+    cancel_invoice_inner(&mut conn, "PUR/26-27/0202", Some("Wrong bill")).unwrap();
+
+    let stock = get_stock_list_inner(&conn).unwrap();
+    let row = stock.iter().find(|s| s.id == 20).unwrap();
+    assert_eq!(row.qty_base, 50_000); // 50 kg
+    assert_eq!(row.last_purchase_rate, 2_000); // 20.00/kg WAC, not 100,000 or 500,000
+    assert_eq!(row.stock_value, 100_000); // 50 kg * 20.00 = 1000.00
+}
+
+#[test]
+fn test_bug003_and_bug004_over_return_and_inactive_master_guards() {
+    use crate::invoice::{save_credit_note_inner, save_invoice, InvoiceLine, InvoicePayload, NotePayload};
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, name, category, hsn, base_unit, gst_rate, is_active)
+         VALUES (30, 'Active Seed', 'seed', '1209', 'pkt', 0, 1),
+                (31, 'Archived Seed', 'seed', '1209', 'pkt', 0, 0)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO parties (id, name, type, category, is_active)
+         VALUES (30, 'Active Farmer', 'customer', 'unregistered', 1),
+                (31, 'Archived Farmer', 'customer', 'unregistered', 0),
+                (32, 'Active Supp', 'supplier', 'regular', 1)",
+        [],
+    )
+    .unwrap();
+
+    // Seed stock 5 pkts
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "PUR/26-27/0301".to_string(),
+            date: "2026-12-01".to_string(),
+            party_id: 32,
+            godown_id: 1,
+            type_: "purchase".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 50_000,
+            shop_state: None,
+            supplier_invoice_no: Some("S-301".to_string()),
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 30,
+                qty: 5_000,
+                unit: "pkt".to_string(),
+                rate: 10_000,
+                taxable: 50_000,
+                cgst: 0,
+                sgst: 0,
+                igst: 0,
+                batch_no: Some("SB1".to_string()),
+                expiry: None,
+            }],
+        },
+    )
+    .unwrap();
+
+    // BUG-004: Inactive item, inactive party, and qty <= 0 must be rejected
+    assert!(save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "KK/26-27/0399".to_string(),
+            date: "2026-12-02".to_string(),
+            party_id: 31, // inactive
+            godown_id: 1,
+            type_: "sale".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 10_000,
+            shop_state: None,
+            supplier_invoice_no: None,
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 30,
+                qty: 1_000,
+                unit: "pkt".to_string(),
+                rate: 10_000,
+                taxable: 10_000,
+                ..Default::default()
+            }],
+        }
+    )
+    .is_err());
+
+    assert!(save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "KK/26-27/0398".to_string(),
+            date: "2026-12-02".to_string(),
+            party_id: 30,
+            godown_id: 1,
+            type_: "sale".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 10_000,
+            shop_state: None,
+            supplier_invoice_no: None,
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 31, // inactive
+                qty: 1_000,
+                unit: "pkt".to_string(),
+                rate: 10_000,
+                taxable: 10_000,
+                ..Default::default()
+            }],
+        }
+    )
+    .is_err());
+
+    assert!(save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "KK/26-27/0397".to_string(),
+            date: "2026-12-02".to_string(),
+            party_id: 30,
+            godown_id: 1,
+            type_: "sale".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 0,
+            shop_state: None,
+            supplier_invoice_no: None,
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 30,
+                qty: 0, // non-positive
+                unit: "pkt".to_string(),
+                rate: 10_000,
+                taxable: 0,
+                ..Default::default()
+            }],
+        }
+    )
+    .is_err());
+
+    // Valid sale of 3 pkts
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "KK/26-27/0301".to_string(),
+            date: "2026-12-05".to_string(),
+            party_id: 30,
+            godown_id: 1,
+            type_: "sale".to_string(),
+            payment_mode: "credit".to_string(),
+            paid_amount: 0,
+            shop_state: None,
+            supplier_invoice_no: None,
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 30,
+                qty: 3_000,
+                unit: "pkt".to_string(),
+                rate: 15_000,
+                taxable: 45_000,
+                batch_no: Some("SB1".to_string()),
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    // Return 2 pkts -> succeeds
+    save_credit_note_inner(
+        &mut conn,
+        NotePayload {
+            invoice_no: None,
+            date: "2026-12-06".to_string(),
+            party_id: 30,
+            godown_id: 1,
+            original_invoice_no: Some("KK/26-27/0301".to_string()),
+            reason: Some("Partial return".to_string()),
+            shop_state: None,
+            lines: vec![InvoiceLine {
+                item_id: 30,
+                qty: 2_000,
+                unit: "pkt".to_string(),
+                rate: 15_000,
+                taxable: 30_000,
+                batch_no: Some("SB1".to_string()),
+                ..Default::default()
+            }],
+        },
+        Some("owner"),
+    )
+    .unwrap();
+
+    // BUG-003: Trying to return 2 more pkts (only 1 remaining!) must fail
+    let over_ret = save_credit_note_inner(
+        &mut conn,
+        NotePayload {
+            invoice_no: None,
+            date: "2026-12-07".to_string(),
+            party_id: 30,
+            godown_id: 1,
+            original_invoice_no: Some("KK/26-27/0301".to_string()),
+            reason: Some("Over return".to_string()),
+            shop_state: None,
+            lines: vec![InvoiceLine {
+                item_id: 30,
+                qty: 2_000,
+                unit: "pkt".to_string(),
+                rate: 15_000,
+                taxable: 30_000,
+                batch_no: Some("SB1".to_string()),
+                ..Default::default()
+            }],
+        },
+        Some("owner"),
+    );
+    assert!(over_ret.is_err());
+}
+
+#[test]
+fn test_bug005_duplicate_payment_guard() {
+    use crate::commands::{record_payment_inner, PaymentPayload};
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute(
+        "INSERT INTO parties (id, name, type, category, is_active) VALUES (40, 'Cust Pay', 'customer', 'unregistered', 1)",
+        [],
+    )
+    .unwrap();
+
+    let payload = PaymentPayload {
+        date: "2026-12-10".to_string(),
+        party_id: 40,
+        payment_type: "receipt".to_string(),
+        amount_paise: 50_000,
+        payment_mode: "cash".to_string(),
+        ref_id: Some("REC-DUP-1".to_string()),
+        remark: Some("Cash received".to_string()),
+    };
+
+    assert!(record_payment_inner(&mut conn, payload.clone()).is_ok());
+    // Immediate identical submission must be rejected
+    let dup_res = record_payment_inner(&mut conn, payload);
+    assert!(dup_res.is_err());
+}
+
+#[test]
+fn test_bug006_bug007_bug009_permission_enforcement_and_staff_purchase_block() {
+    use crate::auth::{check_command_permission, SessionUser};
+    let staff = SessionUser {
+        id: 2,
+        name: "staff".to_string(),
+        role: "staff".to_string(),
+    };
+    let owner = SessionUser {
+        id: 1,
+        name: "owner".to_string(),
+        role: "owner".to_string(),
+    };
+
+    // BUG-006: add_ledger_entry_cmd is Owner-only; add_item_unit_cmd blocked when locked
+    assert!(check_command_permission(true, Some(&staff), false, "add_ledger_entry_cmd").is_err());
+    assert!(check_command_permission(true, Some(&owner), true, "add_ledger_entry_cmd").is_err());
+    assert!(check_command_permission(true, Some(&owner), true, "add_item_unit_cmd").is_err());
+
+    // BUG-007: Read commands blocked when locked or unauthenticated
+    for cmd in &[
+        "get_sales_register_cmd",
+        "get_items_cmd",
+        "get_parties_cmd",
+        "get_available_stock_cmd",
+        "get_recent_entries_cmd",
+        "get_daybook_payments_cmd",
+        "get_godowns_cmd",
+    ] {
+        assert!(check_command_permission(true, Some(&owner), true, cmd).is_err(), "{} must fail when locked", cmd);
+        assert!(check_command_permission(true, None, false, cmd).is_err(), "{} must fail when unauthenticated", cmd);
+    }
+
+    let commands_src = include_str!("commands.rs");
+    for fn_sig in &[
+        "pub fn add_ledger_entry_cmd",
+        "pub fn add_item_unit_cmd",
+        "pub fn get_sales_register_cmd",
+        "pub fn get_items_cmd",
+        "pub fn get_parties_cmd",
+        "pub fn get_available_stock_cmd",
+        "pub fn get_recent_entries_cmd",
+        "pub fn get_daybook_payments_cmd",
+        "pub fn get_godowns_cmd",
+    ] {
+        let start = commands_src.find(fn_sig).expect(fn_sig);
+        let body = &commands_src[start..(start + 600).min(commands_src.len())];
+        assert!(body.contains("check_permission_for_command"), "{} must call check_permission_for_command", fn_sig);
+    }
+
+    // BUG-009: save_invoice_cmd restricts purchase to Owner
+    let save_start = commands_src.find("pub fn save_invoice_cmd").unwrap();
+    let save_body = &commands_src[save_start..(save_start + 700).min(commands_src.len())];
+    assert!(save_body.contains("payload.type_ == \"purchase\"") && save_body.contains("user.role != \"owner\""));
+}
+
+#[test]
+fn test_bug008_opening_stock_only_wac_fallback() {
+    use crate::commands::{add_opening_stock_inner, get_stock_list_inner};
+    use crate::inventory::upsert_batch;
+
+    let conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, name, category, hsn, base_unit, gst_rate, is_active)
+         VALUES (50, 'Opening Only No Cost', 'seed', '1209', 'kg', 0, 1),
+                (51, 'Opening With Batch Cost', 'seed', '1209', 'kg', 0, 1)",
+        [],
+    )
+    .unwrap();
+
+    add_opening_stock_inner(&conn, 50, 1, 10_000, "kg", "2026-12-01").unwrap();
+    add_opening_stock_inner(&conn, 51, 1, 10_000, "kg", "2026-12-01").unwrap();
+    upsert_batch(&conn, 51, "OP-B1", Some("2027-12-31"), 4_500).unwrap(); // ₹45/kg recorded on batch
+
+    let stock = get_stock_list_inner(&conn).unwrap();
+    let s50 = stock.iter().find(|s| s.id == 50).unwrap();
+    let s51 = stock.iter().find(|s| s.id == 51).unwrap();
+    assert_eq!(s50.stock_value, 0); // genuinely no cost recorded
+    assert_eq!(s51.last_purchase_rate, 4_500);
+    assert_eq!(s51.stock_value, 45_000); // 10 kg * ₹45 = ₹450
+}
+
+#[test]
+fn test_bug010_allow_return_of_archived_item_against_original_invoice() {
+    use crate::commands::delete_or_archive_item_inner;
+    use crate::invoice::{save_credit_note_inner, save_invoice, InvoiceLine, InvoicePayload, NotePayload};
+
+    let mut conn = init_db(":memory:").expect("Failed to init DB");
+    conn.execute("INSERT INTO godowns (id, name) VALUES (1, 'Main Godown')", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, name, category, hsn, base_unit, gst_rate, is_active)
+         VALUES (60, 'Discontinued Item', 'seed', '1209', 'pkt', 0, 1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO parties (id, name, type, category, is_active)
+         VALUES (60, 'Cust Ret', 'customer', 'unregistered', 1),
+                (61, 'Supp Ret', 'supplier', 'regular', 1)",
+        [],
+    )
+    .unwrap();
+
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "PUR/26-27/0601".to_string(),
+            date: "2026-12-01".to_string(),
+            party_id: 61,
+            godown_id: 1,
+            type_: "purchase".to_string(),
+            payment_mode: "cash".to_string(),
+            paid_amount: 10_000,
+            shop_state: None,
+            supplier_invoice_no: Some("S-601".to_string()),
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 60,
+                qty: 2_000,
+                unit: "pkt".to_string(),
+                rate: 5_000,
+                taxable: 10_000,
+                batch_no: Some("B60".to_string()),
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    save_invoice(
+        &mut conn,
+        InvoicePayload {
+            invoice_no: "KK/26-27/0601".to_string(),
+            date: "2026-12-02".to_string(),
+            party_id: 60,
+            godown_id: 1,
+            type_: "sale".to_string(),
+            payment_mode: "credit".to_string(),
+            paid_amount: 0,
+            shop_state: None,
+            supplier_invoice_no: None,
+            supplier_invoice_date: None,
+            lines: vec![InvoiceLine {
+                item_id: 60,
+                qty: 2_000,
+                unit: "pkt".to_string(),
+                rate: 7_000,
+                taxable: 14_000,
+                batch_no: Some("B60".to_string()),
+                ..Default::default()
+            }],
+        },
+    )
+    .unwrap();
+
+    // Archive item 60 after sale
+    delete_or_archive_item_inner(&mut conn, 60, true, "owner").unwrap();
+
+    // Standalone return (no original_invoice_no) of archived item must fail
+    assert!(save_credit_note_inner(
+        &mut conn,
+        NotePayload {
+            invoice_no: None,
+            date: "2026-12-03".to_string(),
+            party_id: 60,
+            godown_id: 1,
+            original_invoice_no: None,
+            reason: Some("Unlinked".to_string()),
+            shop_state: None,
+            lines: vec![InvoiceLine {
+                item_id: 60,
+                qty: 1_000,
+                unit: "pkt".to_string(),
+                rate: 7_000,
+                taxable: 7_000,
+                batch_no: Some("B60".to_string()),
+                ..Default::default()
+            }],
+        },
+        Some("owner"),
+    )
+    .is_err());
+
+    // Linked return against KK/26-27/0601 must succeed even though item 60 is archived
+    assert!(save_credit_note_inner(
+        &mut conn,
+        NotePayload {
+            invoice_no: None,
+            date: "2026-12-03".to_string(),
+            party_id: 60,
+            godown_id: 1,
+            original_invoice_no: Some("KK/26-27/0601".to_string()),
+            reason: Some("Customer return".to_string()),
+            shop_state: None,
+            lines: vec![InvoiceLine {
+                item_id: 60,
+                qty: 1_000,
+                unit: "pkt".to_string(),
+                rate: 7_000,
+                taxable: 7_000,
+                batch_no: Some("B60".to_string()),
+                ..Default::default()
+            }],
+        },
+        Some("owner"),
+    )
+    .is_ok());
+}
+
+
+

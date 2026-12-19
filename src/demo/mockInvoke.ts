@@ -956,6 +956,14 @@ export function setupDemoMocks() {
       case "open_external_url_cmd":
         return true;
 
+      case "get_daybook_payments_cmd":
+        // Return an empty list in demo mode so DayBook loads without warnings
+        return [];
+
+      case "get_last_invoice_print_mode_cmd":
+        // Default to tax-invoice print mode in demo mode for PrintInvoiceModal
+        return "WITH_GST";
+
       default:
         console.warn(`[mockInvoke] Unhandled command: ${cmd}`, payload);
         return null;

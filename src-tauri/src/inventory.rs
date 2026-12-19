@@ -126,7 +126,8 @@ pub fn calculate_weighted_average_cost(conn: &Connection, item_id: i64) -> Resul
     let mut stmt = conn.prepare(
         "SELECT pl.qty, pl.unit, pl.taxable 
          FROM purchase_lines pl 
-         WHERE pl.item_id = ?1"
+         JOIN purchases p ON pl.invoice_no = p.invoice_no
+         WHERE pl.item_id = ?1 AND COALESCE(p.status, 'active') <> 'cancelled'"
     )?;
 
     let purchase_iter = stmt.query_map(params![item_id], |row| {
@@ -149,7 +150,37 @@ pub fn calculate_weighted_average_cost(conn: &Connection, item_id: i64) -> Resul
     }
 
     if total_base_qty_milli == 0 {
-        return Ok(0);
+        // Fallback for opening-stock-only items: prefer stocked batches (qty_base > 0) with recorded cost;
+        // only fall back to all batches if no stocked batch has a cost. Otherwise return 0 since
+        // opening stock entries do not store unit cost in stock_ledger.
+        let stocked_batch_cost: Option<i64> = conn
+            .query_row(
+                "SELECT CAST(AVG(b.cost_per_base_unit) AS INTEGER)
+                 FROM batches b
+                 JOIN (
+                     SELECT LOWER(COALESCE(batch, '')) AS batch_key, COALESCE(SUM(qty_base), 0) AS qty_base
+                     FROM stock_ledger
+                     WHERE item_id = ?1
+                     GROUP BY LOWER(COALESCE(batch, ''))
+                 ) s ON s.batch_key = LOWER(b.batch_no)
+                 WHERE b.item_id = ?1 AND b.cost_per_base_unit > 0 AND s.qty_base > 0",
+                params![item_id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        if let Some(cost) = stocked_batch_cost {
+            return Ok(cost);
+        }
+        let any_batch_cost: Option<i64> = conn
+            .query_row(
+                "SELECT CAST(AVG(cost_per_base_unit) AS INTEGER) FROM batches WHERE item_id = ?1 AND cost_per_base_unit > 0",
+                params![item_id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        return Ok(any_batch_cost.unwrap_or(0));
     }
 
     // Return cost in paise per 1 whole base unit

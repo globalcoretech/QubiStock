@@ -400,6 +400,9 @@ export function Sidebar({
         data-scroll="true"
       >
         {primaryNavItems.map((item, navIdx) => {
+          if (isStaff && (item.id === "Purchase" || item.id === "Reports")) {
+            return null;
+          }
           const isActive = currentView === item.id;
           const IconComp = item.icon;
           const title = lang === "hi" ? item.titleHi : item.titleEn;

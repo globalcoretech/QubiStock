@@ -333,7 +333,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "इछावर",
     total_debit: 7250000,
     total_credit: 3000000,
-    net_balance: 4250000, // ₹42,500 lena hai
+    net_balance: 4250000, // ₹42,500 receivable
   },
   {
     party_id: 4,
@@ -344,7 +344,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "बिलकिसगंज",
     total_debit: 5840000,
     total_credit: 3000000,
-    net_balance: 2840000, // ₹28,400 lena hai
+    net_balance: 2840000, // ₹28,400 receivable
   },
   {
     party_id: 5,
@@ -355,7 +355,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "जावर",
     total_debit: 3925000,
     total_credit: 2000000,
-    net_balance: 1925000, // ₹19,250 lena hai
+    net_balance: 1925000, // ₹19,250 receivable
   },
   {
     party_id: 2,
@@ -366,7 +366,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "आष्टा",
     total_debit: 3480000,
     total_credit: 2000000,
-    net_balance: 1480000, // ₹14,800 lena hai
+    net_balance: 1480000, // ₹14,800 receivable
   },
   {
     party_id: 1,
@@ -377,7 +377,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "श्यामपुर",
     total_debit: 2865000,
     total_credit: 2000000,
-    net_balance: 865000, // ₹8,650 lena hai
+    net_balance: 865000, // ₹8,650 receivable
   },
   {
     party_id: 6,
@@ -399,7 +399,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "भोपाल",
     total_debit: 5500000,
     total_credit: 12000000,
-    net_balance: -6500000, // ₹65,000 dena hai
+    net_balance: -6500000, // ₹65,000 payable
   },
   {
     party_id: 8,
@@ -410,7 +410,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "इंदौर",
     total_debit: 4000000,
     total_credit: 8850000,
-    net_balance: -4850000, // ₹48,500 dena hai
+    net_balance: -4850000, // ₹48,500 payable
   },
   {
     party_id: 9,
@@ -421,7 +421,7 @@ export const DEMO_PARTY_BALANCES: PartyBalance[] = [
     village: "सीहोर",
     total_debit: 2000000,
     total_credit: 3200000,
-    net_balance: -1200000, // ₹12,000 dena hai
+    net_balance: -1200000, // ₹12,000 payable
   },
 ];
 

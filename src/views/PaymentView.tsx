@@ -334,13 +334,13 @@ export function PaymentView({
       setMatchedInvoiceNo("");
       setCustomRefId("");
     } else {
-      // Bill chunne par uski party apne aap chun jaye
+      // Auto-select the party when a pending bill is chosen
       if (bill.party_id && bill.party_id.toString() !== partyId) {
         setPartyId(bill.party_id.toString());
       }
       setMatchedInvoiceNo(bill.invoice_no);
       setCustomRefId(bill.invoice_no);
-      // Amount bakaya rakam se bhar jaye
+      // Pre-fill payment amount with the pending balance
       setAmountRupees((bill.pending_amount / 100).toFixed(2));
     }
   };

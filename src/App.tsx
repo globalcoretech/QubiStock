@@ -379,7 +379,7 @@ export default function App() {
           handlePosVoucherSwitch("sale");
         } else if ((e.altKey && !e.ctrlKey && !e.metaKey && e.key === "4") || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9")) {
           e.preventDefault();
-          handlePosVoucherSwitch("purchase");
+          if (!isStaff) handlePosVoucherSwitch("purchase");
         } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "5") {
           e.preventDefault();
           setCurrentView("Payment");
@@ -931,6 +931,7 @@ export default function App() {
                       onVoucherModeChange={handlePosVoucherSwitch}
                       isActive={currentView === "Sale"}
                       settings={settings}
+                      currentUser={currentUser}
                       refreshTrigger={refreshTrigger}
                       onRefresh={triggerGlobalRefresh}
                       onPrintInvoice={openPrintModal}
@@ -952,6 +953,7 @@ export default function App() {
                       onVoucherModeChange={handlePosVoucherSwitch}
                       isActive={currentView === "Purchase"}
                       settings={settings}
+                      currentUser={currentUser}
                       refreshTrigger={refreshTrigger}
                       onRefresh={triggerGlobalRefresh}
                       onPrintInvoice={openPrintModal}

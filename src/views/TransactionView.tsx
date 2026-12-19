@@ -14,6 +14,7 @@ import {
   ExpiredBatchInfo,
   ReturnableInvoiceSummary,
   InvoiceForReturnDetails,
+  SessionUser,
 } from "../types";
 import { Translations, Language } from "../i18n";
 import { formatCurrency } from "../utils/formatters";
@@ -87,6 +88,7 @@ interface TransactionViewProps {
   onCancelAlteration?: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
   onSavingChange?: (isSaving: boolean) => void;
+  currentUser?: SessionUser | null;
 }
 
 export function TransactionView({
@@ -104,7 +106,9 @@ export function TransactionView({
   onCancelAlteration,
   onDirtyChange,
   onSavingChange,
+  currentUser,
 }: TransactionViewProps) {
+  const isStaff = currentUser?.role === "staff";
   const [internalVoucherMode, setInternalVoucherMode] = useState<PosVoucherMode>(voucherModeProp || type);
   useEffect(() => {
     if (voucherModeProp) {
@@ -1278,7 +1282,7 @@ export function TransactionView({
       } else if (!onVoucherModeChange && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F8") {
         e.preventDefault();
         switchVoucherMode("sale");
-      } else if (!onVoucherModeChange && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9") {
+      } else if (!onVoucherModeChange && !isStaff && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "F9") {
         e.preventDefault();
         switchVoucherMode("purchase");
       } else if (e.key === "End") {
@@ -1309,13 +1313,16 @@ export function TransactionView({
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, [isActive, type, activeMode, lines, items, partyId, godownId, invoiceNo, supplierInvoiceNo, supplierInvoiceDate, date, isBillBlocked, hasOversell, isConfirmModalOpen, pendingTaxMode, selectedPrintMode, paymentMode, showScreenConfig, discountConfig, originalInvoiceNo, noteReason]);
 
-  const posModes: { mode: PosVoucherMode; label: string; shortcut: string; activeCls: string }[] = [
+  const allPosModes: { mode: PosVoucherMode; label: string; shortcut: string; activeCls: string }[] = [
     { mode: "sale", label: "Sale", shortcut: "F8", activeCls: "bg-emerald-600 text-white border-emerald-700" },
     { mode: "purchase", label: "Purchase", shortcut: "F9", activeCls: "bg-blue-600 text-white border-blue-700" },
     { mode: "credit_note", label: "Sales Return", shortcut: "F4", activeCls: "bg-amber-600 text-white border-amber-700" },
     { mode: "debit_note", label: "Purchase Return", shortcut: "F5", activeCls: "bg-indigo-600 text-white border-indigo-700" },
     { mode: "expiry_writeoff", label: "Expiry Write-Off", shortcut: "F6", activeCls: "bg-rose-600 text-white border-rose-700" },
   ];
+  const posModes = isStaff
+    ? allPosModes.filter((m) => m.mode !== "purchase" && m.mode !== "debit_note" && m.mode !== "expiry_writeoff")
+    : allPosModes;
 
   const modeTitle =
     activeMode === "sale"

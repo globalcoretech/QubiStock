@@ -110,12 +110,12 @@ export function determineBillType(
     }
   }
 
-  // 1. Dukaan GST registered nahi hai -> Hamesha "CASH MEMO"
+  // 1. Unregistered shop always issues "CASH MEMO"
   if (options.isShopGstRegistered === false) {
     return "CASH MEMO";
   }
 
-  // 2. Dukaan composition scheme me hai -> Hamesha "BILL OF SUPPLY"
+  // 2. Composition-scheme shop always issues "BILL OF SUPPLY"
   if (options.isShopComposition === true || options.isComposition === true) {
     return "BILL OF SUPPLY";
   }
@@ -134,13 +134,11 @@ export function determineBillType(
     });
   }
 
-  // 3. Regular registered shop:
-  // Maal exempt/nil-rated hai ya zero-tax hai -> "BILL OF SUPPLY"
+  // 3. Regular registered shop: exempt/nil-rated or zero-tax items use "BILL OF SUPPLY"
   if (hasTaxable === false || options.hasGst === false) {
     return "BILL OF SUPPLY";
   }
 
-  // 4. Regular registered shop + taxable maal = Hamesha "TAX INVOICE"
-  // (Customer unregistered ho tab bhi Tax Invoice hi banega, GSTIN khali rahega)
+  // 4. Regular registered shop with taxable goods always issues "TAX INVOICE" (even for unregistered customers)
   return "TAX INVOICE";
 }

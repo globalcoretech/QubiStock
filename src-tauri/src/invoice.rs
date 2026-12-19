@@ -114,12 +114,17 @@ pub fn save_invoice(conn: &mut Connection, payload: InvoicePayload) -> Result<()
 
     let tx = conn.transaction()?;
 
-    // 1. Check Party details (category, gstin)
-    let (party_category, party_gstin): (String, Option<String>) = tx.query_row(
-        "SELECT category, gstin FROM parties WHERE id = ?1",
+    // 1. Check Party details (category, gstin, is_active)
+    let (party_category, party_gstin, party_active): (String, Option<String>, i64) = tx.query_row(
+        "SELECT category, gstin, COALESCE(is_active, 1) FROM parties WHERE id = ?1",
         params![payload.party_id],
-        |row| Ok((row.get(0)?, row.get(1)?))
-    ).unwrap_or_else(|_| ("unregistered".to_string(), None));
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    ).unwrap_or_else(|_| ("unregistered".to_string(), None, 1));
+    if party_active == 0 {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Cannot create invoice for an inactive/archived party / निष्क्रिय पार्टी के लिए बिल नहीं बनाया जा सकता".to_string(),
+        ));
+    }
 
     let is_composition_supplier = !is_sale && party_category == "composition";
 
@@ -196,8 +201,22 @@ pub fn save_invoice(conn: &mut Connection, payload: InvoicePayload) -> Result<()
 
     // 5. Insert Lines & Stock Ledger
     for line in processed_lines {
+        if line.qty <= 0 {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Item quantity must be greater than zero / मात्रा शून्य से अधिक होनी चाहिए".to_string(),
+            ));
+        }
         let mut factor = 1000i64; // 1 base unit
-        let base_unit: String = tx.query_row("SELECT base_unit FROM items WHERE id = ?1", params![line.item_id], |row| row.get(0))?;
+        let (base_unit, item_active): (String, i64) = tx.query_row(
+            "SELECT base_unit, COALESCE(is_active, 1) FROM items WHERE id = ?1",
+            params![line.item_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if item_active == 0 {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Cannot use an inactive/archived item in transaction / निष्क्रिय सामान का उपयोग नहीं किया जा सकता".to_string(),
+            ));
+        }
         if !base_unit.eq_ignore_ascii_case(&line.unit) {
             let f: Option<i64> = tx.query_row(
                 "SELECT factor_to_base FROM item_units WHERE item_id = ?1 AND LOWER(unit_name) = LOWER(?2)",
@@ -210,6 +229,11 @@ pub fn save_invoice(conn: &mut Connection, payload: InvoicePayload) -> Result<()
         }
         
         let qty_base = (line.qty * factor) / 1000;
+        if qty_base <= 0 {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "Item quantity must be greater than zero / मात्रा शून्य से अधिक होनी चाहिए".to_string(),
+            ));
+        }
 
         let (item_hsn, item_gst_rate): (Option<String>, Option<i64>) = tx.query_row(
             "SELECT hsn, gst_rate FROM items WHERE id = ?1",
@@ -426,13 +450,19 @@ fn save_note_inner(
 
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
-    let (party_category, party_gstin): (String, Option<String>) = tx
+    let clean_orig = payload.original_invoice_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+    let clean_reason = payload.reason.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+
+    let (party_category, party_gstin, party_active): (String, Option<String>, i64) = tx
         .query_row(
-            "SELECT category, gstin FROM parties WHERE id = ?1",
+            "SELECT category, gstin, COALESCE(is_active, 1) FROM parties WHERE id = ?1",
             params![payload.party_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .unwrap_or_else(|_| ("unregistered".to_string(), None));
+        .unwrap_or_else(|_| ("unregistered".to_string(), None, 1));
+    if party_active == 0 && clean_orig.is_none() {
+        return Err("Cannot create standalone return note for an inactive/archived party / निष्क्रिय पार्टी के लिए स्वतंत्र रिटर्न नोट नहीं बनाया जा सकता".to_string());
+    }
 
     let is_composition_supplier = !is_credit_note && party_category == "composition";
     let is_interstate = payload
@@ -473,8 +503,6 @@ fn save_note_inner(
     }
 
     let now = chrono::Local::now().to_rfc3339();
-    let clean_orig = payload.original_invoice_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
-    let clean_reason = payload.reason.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
 
     tx.execute(
         &format!(
@@ -486,6 +514,21 @@ fn save_note_inner(
     )
     .map_err(|e| e.to_string())?;
 
+    let mut batch_requested_map: std::collections::HashMap<(i64, String), i64> = std::collections::HashMap::new();
+    if let Some(orig_no) = clean_orig {
+        let orig_table = if is_credit_note { "sales" } else { "purchases" };
+        let orig_status: Option<String> = tx
+            .query_row(
+                &format!("SELECT COALESCE(status, 'active') FROM {} WHERE invoice_no = ?1", orig_table),
+                params![orig_no],
+                |r| r.get(0),
+            )
+            .ok();
+        if orig_status.as_deref() == Some("cancelled") {
+            return Err(format!("Cannot create return against cancelled invoice '{}' / रद्द बिल '{}' के विरुद्ध वापसी नहीं हो सकती", orig_no, orig_no));
+        }
+    }
+
     for line in processed_lines {
         let qty_base = get_qty_in_base_unit(&tx, line.item_id, line.qty, &line.unit)
             .map_err(|e| e.to_string())?;
@@ -494,6 +537,63 @@ fn save_note_inner(
         }
 
         let clean_batch = line.batch_no.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty());
+
+        if let Some(orig_no) = clean_orig {
+            let orig_lines_table = if is_credit_note { "sale_lines" } else { "purchase_lines" };
+            let batch_key = clean_batch.map(|b| b.to_lowercase()).unwrap_or_default();
+
+            let mut orig_stmt = tx
+                .prepare(&format!(
+                    "SELECT qty, unit FROM {} WHERE invoice_no = ?1 AND item_id = ?2 AND (?3 = '' OR LOWER(COALESCE(batch_no, '')) = ?3)",
+                    orig_lines_table
+                ))
+                .map_err(|e| e.to_string())?;
+            let orig_rows = orig_stmt
+                .query_map(params![orig_no, line.item_id, &batch_key], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut orig_qty_base: i64 = 0;
+            for r in orig_rows {
+                let (q, u) = r.map_err(|e| e.to_string())?;
+                orig_qty_base += get_qty_in_base_unit(&tx, line.item_id, q, &u).unwrap_or(q);
+            }
+
+            let mut prev_ret_stmt = tx
+                .prepare(&format!(
+                    "SELECT l.qty, l.unit FROM {} l
+                     JOIN {} h ON l.invoice_no = h.invoice_no
+                     WHERE h.original_invoice_no = ?1 AND COALESCE(h.status, 'active') <> 'cancelled'
+                       AND l.item_id = ?2 AND (?3 = '' OR LOWER(COALESCE(l.batch_no, '')) = ?3)",
+                    lines_table, header_table
+                ))
+                .map_err(|e| e.to_string())?;
+            let prev_rows = prev_ret_stmt
+                .query_map(params![orig_no, line.item_id, &batch_key], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut prev_ret_base: i64 = 0;
+            for r in prev_rows {
+                let (q, u) = r.map_err(|e| e.to_string())?;
+                prev_ret_base += get_qty_in_base_unit(&tx, line.item_id, q, &u).unwrap_or(q);
+            }
+
+            let already_in_note = batch_requested_map
+                .get(&(line.item_id, batch_key.clone()))
+                .copied()
+                .unwrap_or(0);
+            let remaining = orig_qty_base - prev_ret_base - already_in_note;
+            if qty_base > remaining {
+                return Err(format!(
+                    "Return quantity exceeds remaining returnable quantity ({:.2}) for invoice '{}' / वापसी मात्रा मूल बिल '{}' की शेष मात्रा से अधिक है",
+                    remaining.max(0) as f64 / 1000.0,
+                    orig_no,
+                    orig_no
+                ));
+            }
+            batch_requested_map.insert((line.item_id, batch_key), already_in_note + qty_base);
+        }
         let mut effective_expiry = line.expiry.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| s.to_string());
         if effective_expiry.is_none() {
             if let Some(batch_no) = clean_batch {
@@ -522,13 +622,16 @@ fn save_note_inner(
             }
         }
 
-        let (item_hsn, item_gst_rate): (Option<String>, Option<i64>) = tx
+        let (item_hsn, item_gst_rate, item_active): (Option<String>, Option<i64>, i64) = tx
             .query_row(
-                "SELECT hsn, gst_rate FROM items WHERE id = ?1",
+                "SELECT hsn, gst_rate, COALESCE(is_active, 1) FROM items WHERE id = ?1",
                 params![line.item_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .unwrap_or((None, None));
+            .unwrap_or((None, None, 1));
+        if item_active == 0 && clean_orig.is_none() {
+            return Err("Cannot use an inactive/archived item in standalone return note / निष्क्रिय सामान का उपयोग नहीं किया जा सकता".to_string());
+        }
 
         tx.execute(
             &format!(

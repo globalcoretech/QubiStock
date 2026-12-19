@@ -92,12 +92,8 @@ pub fn get_stock_list_inner(conn: &Connection) -> Result<Vec<StockItem>, String>
     let mut items = Vec::new();
     for row in rows {
         if let Ok((item_id, item_name, godown_id, godown_name, qty_base, base_unit)) = row {
-            let last_rate: i64 = conn.query_row(
-                "SELECT rate FROM purchase_lines WHERE item_id = ?1 ORDER BY id DESC LIMIT 1",
-                rusqlite::params![item_id],
-                |r| r.get(0)
-            ).unwrap_or(0);
-            let stock_value = (qty_base * last_rate) / 1000;
+            let wac = crate::inventory::calculate_weighted_average_cost(conn, item_id).unwrap_or(0);
+            let stock_value = (qty_base * wac) / 1000;
             items.push(StockItem {
                 id: item_id,
                 name: item_name,
@@ -105,7 +101,7 @@ pub fn get_stock_list_inner(conn: &Connection) -> Result<Vec<StockItem>, String>
                 godown_name,
                 qty_base,
                 base_unit,
-                last_purchase_rate: last_rate,
+                last_purchase_rate: wac,
                 stock_value,
             });
         }
@@ -144,6 +140,7 @@ pub fn get_available_stock_inner(conn: &Connection, item_id: i64, godown_id: i64
 #[command]
 pub fn get_available_stock_cmd(app: AppHandle, item_id: i64, godown_id: i64) -> Result<i64, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_available_stock_cmd")?;
     get_available_stock_inner(&conn, item_id, godown_id)
 }
 
@@ -348,6 +345,7 @@ pub fn get_items_inner(conn: &Connection) -> Result<Vec<Item>, String> {
 #[command]
 pub fn get_items_cmd(app: AppHandle, include_inactive: Option<bool>) -> Result<Vec<Item>, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_items_cmd")?;
     get_items_filtered_inner(&conn, include_inactive.unwrap_or(true))
 }
 
@@ -400,6 +398,7 @@ pub fn add_item_cmd(
     min_stock_level: Option<i64>,
 ) -> Result<i64, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "add_item_cmd")?;
     add_item_with_min_stock_inner(&conn, name, category, hsn, gst_rate, base_unit, gst_status, min_stock_level)
 }
 
@@ -741,6 +740,7 @@ pub fn add_ledger_entry_cmd(
     party_id: Option<i64>
 ) -> Result<i64, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "add_ledger_entry_cmd")?;
     add_stock_ledger_entry(&conn, &date, item_id, godown_id, qty_base, &entry_type, ref_id.as_deref(), None, party_id, None)
         .map_err(|e| e.to_string())
 }
@@ -754,6 +754,7 @@ pub struct Godown {
 #[command]
 pub fn get_godowns_cmd(app: AppHandle) -> Result<Vec<Godown>, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_godowns_cmd")?;
     let mut stmt = conn.prepare("SELECT id, name FROM godowns").map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |row| {
         Ok(Godown {
@@ -801,6 +802,7 @@ use crate::invoice::{InvoicePayload, save_invoice};
 #[command]
 pub fn add_item_unit_cmd(app: AppHandle, item_id: i64, unit_name: String, factor_to_base: i64) -> Result<(), String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "add_item_unit_cmd")?;
     conn.execute(
         "INSERT INTO item_units (item_id, unit_name, factor_to_base) VALUES (?1, ?2, ?3)",
         rusqlite::params![item_id, unit_name, factor_to_base]
@@ -884,6 +886,7 @@ pub fn get_parties_cmd(
     include_inactive: Option<bool>,
 ) -> Result<Vec<Party>, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_parties_cmd")?;
     get_parties_filtered_inner(
         &conn,
         party_type.as_deref().unwrap_or(""),
@@ -934,6 +937,7 @@ pub fn add_party_cmd(
     state_code: Option<String>,
 ) -> Result<i64, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "add_party_cmd")?;
     let cat = category.unwrap_or_else(|| "unregistered".to_string());
     let gstin_clean = gstin.map(|g| g.trim().to_uppercase());
 
@@ -1325,6 +1329,14 @@ pub fn save_invoice_cmd(app: AppHandle, payload: InvoicePayload) -> Result<(), S
         }
     }
     let mut conn = get_conn(&app)?;
+    let user_opt = check_permission_for_command(&app, &conn, "save_invoice_cmd")?;
+    if payload.type_ == "purchase" {
+        if let Some(ref user) = user_opt {
+            if user.role != "owner" {
+                return Err("Only Owner can record Purchase invoices / खरीदी बिल दर्ज करने की अनुमति केवल व्यवस्थापक (Owner) को है।".to_string());
+            }
+        }
+    }
     save_invoice(&mut conn, payload).map_err(|e| e.to_string())
 }
 
@@ -1527,6 +1539,7 @@ pub fn get_recent_entries_inner(conn: &Connection) -> Result<Vec<RecentEntry>, S
 #[command]
 pub fn get_recent_entries_cmd(app: AppHandle) -> Result<Vec<RecentEntry>, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_recent_entries_cmd")?;
     get_recent_entries_inner(&conn)
 }
 
@@ -2341,6 +2354,7 @@ pub fn get_sales_register_cmd(
     shop_state: Option<String>,
 ) -> Result<RegisterReport, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_sales_register_cmd")?;
     get_sales_register_inner(&conn, &from_date, &to_date, shop_state.as_deref())
 }
 
@@ -4067,12 +4081,15 @@ pub fn record_payment_inner(conn: &mut Connection, payload: PaymentPayload) -> R
     // Check period lock
     crate::audit::check_period_lock(conn, &payload.date)?;
 
-    // Verify party exists
-    let _party_name: String = conn.query_row(
-        "SELECT name FROM parties WHERE id = ?1",
+    // Verify party exists and is active
+    let (_party_name, party_active): (String, i64) = conn.query_row(
+        "SELECT name, COALESCE(is_active, 1) FROM parties WHERE id = ?1",
         rusqlite::params![payload.party_id],
-        |row| row.get(0)
+        |row| Ok((row.get(0)?, row.get(1)?))
     ).map_err(|_| format!("Party with id {} not found", payload.party_id))?;
+    if party_active == 0 {
+        return Err("Cannot record payment for an inactive/archived party / निष्क्रिय पार्टी के लिए भुगतान दर्ज नहीं किया जा सकता".to_string());
+    }
 
     let is_receipt = payload.payment_type.to_lowercase() == "receipt" 
         || payload.payment_type == "मिला" 
@@ -4102,12 +4119,54 @@ pub fn record_payment_inner(conn: &mut Connection, payload: PaymentPayload) -> R
         "Payment made"
     });
 
+    let (expected_debit, expected_credit) = if is_receipt {
+        (0, payload.amount_paise)
+    } else {
+        (payload.amount_paise, 0)
+    };
+    let now_dt = chrono::Local::now();
+    let now_iso = now_dt.to_rfc3339();
+
+    // Duplicate payment guard: reject identical non-cancelled payment within 10-second idempotency window
+    {
+        let mut dup_stmt = tx.prepare(
+            "SELECT pl.id, pl.created_at FROM party_ledger pl
+             WHERE pl.party_id = ?1
+               AND pl.date = ?2
+               AND pl.type = 'payment'
+               AND pl.debit = ?3
+               AND pl.credit = ?4
+               AND pl.payment_mode = ?5
+               AND COALESCE(pl.ref_id, '') = ?6
+               AND COALESCE(pl.remark, '') = ?7
+               AND NOT EXISTS (
+                   SELECT 1 FROM audit_log a
+                   WHERE a.entity_type = 'party_ledger' AND a.entity_id = CAST(pl.id AS TEXT) AND a.action = 'cancel'
+               )
+             ORDER BY pl.id DESC LIMIT 5"
+        ).map_err(|e| e.to_string())?;
+        let dup_rows = dup_stmt.query_map(
+            rusqlite::params![payload.party_id, payload.date, expected_debit, expected_credit, mode, ref_id, remark_str],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+        ).map_err(|e| e.to_string())?;
+        for dr in dup_rows {
+            if let Ok((_id, Some(ts_str))) = dr {
+                if let Ok(prev_dt) = chrono::DateTime::parse_from_rfc3339(&ts_str) {
+                    let diff_secs = (now_dt.signed_duration_since(prev_dt.with_timezone(&chrono::Local))).num_seconds().abs();
+                    if diff_secs <= 10 {
+                        return Err("Duplicate payment detected — this exact payment was just recorded. Please wait a moment before retrying. / डुप्लिकेट भुगतान पाया गया — यह भुगतान अभी-अभी दर्ज किया गया है।".to_string());
+                    }
+                }
+            }
+        }
+    }
+
     if is_receipt {
         // Customer gives money -> Cash/Bank Dr, Customer Cr (credit = amount)
         tx.execute(
-            "INSERT INTO party_ledger (date, party_id, type, ref_id, debit, credit, payment_mode, remark) 
-             VALUES (?1, ?2, 'payment', ?3, 0, ?4, ?5, ?6)",
-            rusqlite::params![payload.date, payload.party_id, ref_id, payload.amount_paise, mode, remark_str],
+            "INSERT INTO party_ledger (date, party_id, type, ref_id, debit, credit, payment_mode, remark, created_at) 
+             VALUES (?1, ?2, 'payment', ?3, 0, ?4, ?5, ?6, ?7)",
+            rusqlite::params![payload.date, payload.party_id, ref_id, payload.amount_paise, mode, remark_str, now_iso],
         ).map_err(|e| e.to_string())?;
 
         // Optional invoice matching: If ref_id is an existing sale invoice for this customer
@@ -4136,9 +4195,9 @@ pub fn record_payment_inner(conn: &mut Connection, payload: PaymentPayload) -> R
     } else {
         // We pay supplier -> Supplier Dr (debit = amount), Cash/Bank Cr
         tx.execute(
-            "INSERT INTO party_ledger (date, party_id, type, ref_id, debit, credit, payment_mode, remark) 
-             VALUES (?1, ?2, 'payment', ?3, ?4, 0, ?5, ?6)",
-            rusqlite::params![payload.date, payload.party_id, ref_id, payload.amount_paise, mode, remark_str],
+            "INSERT INTO party_ledger (date, party_id, type, ref_id, debit, credit, payment_mode, remark, created_at) 
+             VALUES (?1, ?2, 'payment', ?3, ?4, 0, ?5, ?6, ?7)",
+            rusqlite::params![payload.date, payload.party_id, ref_id, payload.amount_paise, mode, remark_str, now_iso],
         ).map_err(|e| e.to_string())?;
 
         // Optional invoice matching: If ref_id is an existing purchase invoice for this supplier
@@ -5048,6 +5107,7 @@ pub fn get_next_bill_number_cmd(
 #[command]
 pub fn log_invoice_print_cmd(app: AppHandle, invoice_no: String, bill_mode: String) -> Result<(), String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "log_invoice_print_cmd")?;
     crate::invoice::log_invoice_print(&conn, &invoice_no, &bill_mode)
 }
 
@@ -5221,7 +5281,9 @@ pub fn test_write_folder_cmd(folder_path: String) -> Result<(), String> {
 }
 
 #[command]
-pub fn copy_backups_cmd(from_folder: String, to_folder: String) -> Result<usize, String> {
+pub fn copy_backups_cmd(app: AppHandle, from_folder: String, to_folder: String) -> Result<usize, String> {
+    let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "copy_backups_cmd")?;
     let from_dir = std::path::PathBuf::from(from_folder);
     let to_dir = std::path::PathBuf::from(to_folder);
     crate::backup::copy_backups_with_verification(&from_dir, &to_dir)
@@ -7241,6 +7303,7 @@ pub fn get_daybook_payments_cmd(
     to_date: String,
 ) -> Result<Vec<DayBookPaymentEntry>, String> {
     let conn = get_conn(&app)?;
+    check_permission_for_command(&app, &conn, "get_daybook_payments_cmd")?;
     let mut stmt = conn
         .prepare(
             "SELECT pl.id, pl.date, pl.party_id, COALESCE(p.name, 'Party'), COALESCE(p.type, 'customer'),
